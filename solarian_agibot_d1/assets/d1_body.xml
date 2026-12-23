@@ -1,0 +1,200 @@
+<!-- The Agibot D1 Ultra under sim (solarian run-robot, sim flag). The
+     D1 is a rebadged ZsiBot ZSL-1, and this body is built from ZsiBot's model
+     of it: https://github.com/zsibot/genisom_model folder genisom_l1,
+     commit 4b288f7693e80d78b281001fb5125fb9cbc42106.
+     Its links, joint frames, limits, masses and inertias are genisom_l1.urdf's;
+     meshes/ holds its visual STL meshes as shipped (the four ABAD collision
+     meshes are left out, as nothing here collides with them). That model is
+     Copyright (c) 2025, ZsiBot, released under the BSD 3-Clause License: see
+     LICENSE-zsibot-model next to this file. The changes made here: the floating
+     base became the planar joints below, the leg geoms are visual only, the
+     trunk keeps the URDF's collision boxes, and the actuators and the camera
+     site were added.
+
+     The body glides on planar joints instead of walking: footsteps and
+     balance are dog_task's job, and what Solarian commands is a body twist.
+     base_x, base_y and base_yaw are what D1BaseModule's axes name. The trunk
+     rides at the standing height, 0.3384 m, with the legs in a standing
+     pose: abad 0, hip 0.7808, knee -1.5000 rad in the URDF's joint angles,
+     which puts each foot under its hip and the foot meshes just on the floor.
+     The leg bodies are drawn in that pose, so the twelve leg joints read 0
+     standing: a leg joint's angle here is the URDF's angle minus its standing
+     angle, and its range is the URDF's shifted the same way. Their position
+     actuators hold ctrl 0 (standing) by default, and gravity compensation keeps
+     the legs from sagging. Only the trunk's boxes and a bumper collide, so the
+     legs never drag on the floor, and the bumper reaches past the camera site
+     and the head, so the camera never ends up inside what the dog walks
+     into.
+
+     Lying down: base_z lowers the trunk by up to 0.22 m (gravity compensated,
+     held by a position actuator), and D1BaseModule's height axis drives it
+     with the hips and knees as followers of the same command: 100 standing
+     at base_z 0, 0 lying at -0.22 with hip 0.5 and knee -1.22 rad (computed
+     so the feet stay on the floor, the knee at its URDF limit). So each
+     hip's range here is 0 to 0.5 and each knee's -1.22 to 0, the travel
+     between the two postures, not the URDF's.
+
+     The world it is attached to needs <option integrator="implicitfast"/>:
+     with the default Euler integrator the stiff base_z and leg actuators blow
+     up within a fraction of a second. -->
+<mujoco model="d1_ultra_body">
+  <compiler angle="radian" meshdir="meshes/" autolimits="true"/>
+  <default>
+    <default class="d1">
+      <site rgba="1 0 0 1" size="0.01" group="5"/>
+      <joint damping="0.5" armature="0.01"/>
+      <position kp="60" dampratio="1"/>
+      <default class="visual">
+        <geom type="mesh" group="2" contype="0" conaffinity="0" density="0" rgba="0.85 0.85 0.88 1"/>
+      </default>
+      <default class="collision">
+        <geom group="3" contype="2" conaffinity="1" rgba="0 0 0 0"/>
+      </default>
+    </default>
+  </default>
+  <asset>
+    <mesh name="base_link" file="BASE_LINK.STL"/>
+    <mesh name="fbl_abad_link" file="FBL_ABAD_LINK.STL"/>
+    <mesh name="fbl_hip_link" file="FBL_HIP_LINK.STL"/>
+    <mesh name="fbl_knee_link" file="FBL_KNEE_LINK.STL"/>
+    <mesh name="fbl_foot_link" file="FBL_FOOT_LINK.STL"/>
+    <mesh name="far_abad_link" file="FAR_ABAD_LINK.STL"/>
+    <mesh name="far_hip_link" file="FAR_HIP_LINK.STL"/>
+    <mesh name="far_knee_link" file="FAR_KNEE_LINK.STL"/>
+    <mesh name="far_foot_link" file="FAR_FOOT_LINK.STL"/>
+    <mesh name="rar_abad_link" file="RAR_ABAD_LINK.STL"/>
+    <mesh name="rar_hip_link" file="RAR_HIP_LINK.STL"/>
+    <mesh name="rar_knee_link" file="RAR_KNEE_LINK.STL"/>
+    <mesh name="rar_foot_link" file="RAR_FOOT_LINK.STL"/>
+    <mesh name="rbl_abad_link" file="RBL_ABAD_LINK.STL"/>
+    <mesh name="rbl_hip_link" file="RBL_HIP_LINK.STL"/>
+    <mesh name="rbl_knee_link" file="RBL_KNEE_LINK.STL"/>
+    <mesh name="rbl_foot_link" file="RBL_FOOT_LINK.STL"/>
+    <mesh name="front_cam_link" file="FRONT_CAM_LINK.STL"/>
+    <mesh name="imu_link" file="IMU_LINK.STL"/>
+  </asset>
+  <worldbody>
+    <body name="trunk" pos="0 0 0.3384" childclass="d1" gravcomp="1">
+      <joint name="base_x" type="slide" axis="1 0 0" damping="0" armature="0" frictionloss="0"/>
+      <joint name="base_y" type="slide" axis="0 1 0" damping="0" armature="0" frictionloss="0"/>
+      <joint name="base_z" type="slide" axis="0 0 1" range="-0.22 0" damping="0" armature="0" frictionloss="0"/>
+      <joint name="base_yaw" type="hinge" axis="0 0 1" damping="0" armature="0" frictionloss="0"/>
+      <inertial pos="0.006646 -0.000444579 0.0059924" mass="6.2672" fullinertia="0.02788919 0.083748846 0.098015976 -7.3393939e-06 0.00054260287 -8.087317e-06"/>
+      <geom class="visual" mesh="base_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+      <!-- The trunk's collision boxes, as genisom_l1.urdf has them. Only these collide. -->
+      <geom class="collision" name="trunk_0" type="box" size="0.126997 0.066 0.0585" pos="0 0 0.0115135"/>
+      <geom class="collision" name="trunk_1" type="box" size="0.1249985 0.02123635 0.046525" pos="1.56308e-06 0.0872396 -0.000473825"/>
+      <geom class="collision" name="trunk_2" type="box" size="0.1249985 0.02123635 0.046525" pos="1.56308e-06 -0.0872396 -0.000473825"/>
+      <geom class="collision" name="trunk_3" type="box" size="0.0335385 0.042875 0.00892495" pos="0.163751 0 0.0670716" quat="0.993559046 0 -0.113315585 0"/>
+      <geom class="collision" name="trunk_4" type="box" size="0.01099335 0.049 0.03252565" pos="0.236525 0 0.0215617"/>
+      <geom class="collision" name="trunk_5" type="box" size="0.0603225 0.054 0.0065748" pos="-0.187319 0 0.063451"/>
+      <geom class="collision" name="trunk_6" type="box" size="0.023296 0.08275 0.023296" pos="0.250067 0 -0.0257058"/>
+      <geom class="collision" name="trunk_7" type="box" size="0.0129842 0.05375 0.0472635" pos="-0.249972 0 0.00961266"/>
+      <!-- Added: the head mesh reaches 9 mm past the URDF's boxes, so an
+           invisible bumper keeps it and the camera out of what the dog
+           walks into. -->
+      <geom class="collision" name="bumper" type="box" pos="0.27 0 0.02" size="0.03 0.08 0.06"/>
+      <geom class="visual" name="front_cam_link" mesh="front_cam_link" pos="0.25635 3.2749e-06 0.0178702" quat="0.991444887 0 -0.130526 0" rgba="0.15 0.15 0.17 1"/>
+      <geom class="visual" name="imu_link" mesh="imu_link" pos="0.087689 0 0.0345893" rgba="0.15 0.15 0.17 1"/>
+      <!-- The front camera at FRONT_CAM_LINK's origin, but level: the URDF
+           pitches that link 15 deg. A MuJoCo camera looks down its -Z with
+           +Y up, so the quat turns -Z onto the trunk's +X and +Y onto +Z. -->
+      <site name="camera" pos="0.25635 3.2749e-06 0.0178702" quat="-0.5 -0.5 0.5 0.5"/>
+      <body name="fbl_abad_link" pos="0.17449 0.062 0" gravcomp="1">
+        <inertial pos="-0.027074453 -0.015458828 9.4167931e-06" mass="0.45409769" fullinertia="0.000251027 0.0004874808 0.00054102144 0.00015306 3.21747e-08 -2.08886e-08"/>
+        <joint name="FBL_ABAD_JOINT" axis="1 0 0" range="-0.4887 0.4887" actuatorfrcrange="-43 43"/>
+        <geom class="visual" mesh="fbl_abad_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+        <body name="fbl_hip_link" pos="0 0.097412 0" quat="0.924756911 0 0.380558348 0" gravcomp="1">
+          <inertial pos="-0.0036453303 -0.042544196 -0.024246438" mass="1.5541843" fullinertia="0.0076543508 0.005414289 0.0033222307 0.00026018929 -0.00045282584 0.0016338439"/>
+          <joint name="FBL_HIP_JOINT" axis="0 1 0" range="0 0.5" actuatorfrcrange="-43 43"/>
+          <geom class="visual" mesh="fbl_hip_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+          <body name="fbl_knee_link" pos="0 0 -0.2" quat="0.731688869 0 -0.68163876 0" gravcomp="1">
+            <inertial pos="0.0076906034 0 -0.091770469" mass="0.20733416" fullinertia="0.0015906767 0.0016230863 4.9932184e-05 2.681e-10 3.0406347e-05 1.8098293e-08"/>
+            <joint name="FBL_KNEE_JOINT" axis="0 1 0" range="-1.22 0" actuatorfrcrange="-43 43"/>
+            <geom class="visual" mesh="fbl_knee_link" pos="0 0 0" rgba="0.49804 0.49804 0.49804 1"/>
+            <body name="fbl_foot_link" pos="0 0 -0.21366" gravcomp="1">
+              <inertial pos="-0.0047131623 0 -0.0089914197" mass="0.075975" fullinertia="3.0667099e-05 3.4367275e-05 2.9562318e-05 8.2871783e-10 -7.9011139e-07 7.9354752e-09"/>
+              <geom class="visual" mesh="fbl_foot_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="far_abad_link" pos="0.17449 -0.062 0" gravcomp="1">
+        <inertial pos="-0.027074453 0.015458828 -9.4167931e-06" mass="0.45409769" fullinertia="0.000251027 0.0004874808 0.00054102144 -0.00015306 -3.21747e-08 -2.08886e-08"/>
+        <joint name="FAR_ABAD_JOINT" axis="1 0 0" range="-0.4887 0.4887" actuatorfrcrange="-43 43"/>
+        <geom class="visual" mesh="far_abad_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+        <body name="far_hip_link" pos="0 -0.097399 0" quat="0.924756911 0 0.380558348 0" gravcomp="1">
+          <inertial pos="-0.0038406744 0.042532089 -0.024215149" mass="1.553857" fullinertia="0.0076522632 0.005420675 0.0033322548 -0.00027533371 -0.00049299118 -0.0016356355"/>
+          <joint name="FAR_HIP_JOINT" axis="0 1 0" range="0 0.5" actuatorfrcrange="-43 43"/>
+          <geom class="visual" mesh="far_hip_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+          <body name="far_knee_link" pos="0 0 -0.2" quat="0.731688869 0 -0.68163876 0" gravcomp="1">
+            <inertial pos="0.0076906034 0 -0.091770469" mass="0.20733416" fullinertia="0.0015906767 0.0016230863 4.9932184e-05 2.681e-10 3.0406347e-05 1.8098293e-08"/>
+            <joint name="FAR_KNEE_JOINT" axis="0 1 0" range="-1.22 0" actuatorfrcrange="-43 43"/>
+            <geom class="visual" mesh="far_knee_link" pos="0 0 0" rgba="0.49804 0.49804 0.49804 1"/>
+            <body name="far_foot_link" pos="0 0 -0.21366" gravcomp="1">
+              <inertial pos="-0.0047131623 0 -0.0089914197" mass="0.075975" fullinertia="3.0667099e-05 3.4367275e-05 2.9562318e-05 8.2871783e-10 -7.9011139e-07 7.9354752e-09"/>
+              <geom class="visual" mesh="far_foot_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="rar_abad_link" pos="-0.17449 -0.062 0" gravcomp="1">
+        <inertial pos="0.027074453 0.015458828 9.4167931e-06" mass="0.45409769" fullinertia="0.000251027 0.0004874808 0.00054102144 0.00015306 -3.21747e-08 2.08886e-08"/>
+        <joint name="RAR_ABAD_JOINT" axis="1 0 0" range="-0.4887 0.4887" actuatorfrcrange="-43 43"/>
+        <geom class="visual" mesh="rar_abad_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+        <body name="rar_hip_link" pos="0 -0.0974 0" quat="0.924756911 0 0.380558348 0" gravcomp="1">
+          <inertial pos="-0.0038406744 0.042532089 -0.024215149" mass="1.553857" fullinertia="0.0076522632 0.005420675 0.0033322548 -0.00027533371 -0.00049299118 -0.0016356355"/>
+          <joint name="RAR_HIP_JOINT" axis="0 1 0" range="0 0.5" actuatorfrcrange="-43 43"/>
+          <geom class="visual" mesh="rar_hip_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+          <body name="rar_knee_link" pos="0 0 -0.2" quat="0.731688869 0 -0.68163876 0" gravcomp="1">
+            <inertial pos="0.0076906034 0 -0.091770469" mass="0.20733416" fullinertia="0.0015906767 0.0016230863 4.9932184e-05 2.681e-10 3.0406347e-05 1.8098293e-08"/>
+            <joint name="RAR_KNEE_JOINT" axis="0 1 0" range="-1.22 0" actuatorfrcrange="-43 43"/>
+            <geom class="visual" mesh="rar_knee_link" pos="0 0 0" rgba="0.49804 0.49804 0.49804 1"/>
+            <body name="rar_foot_link" pos="0 0 -0.21366" gravcomp="1">
+              <inertial pos="-0.0047131623 0 -0.0089914197" mass="0.075975" fullinertia="3.0667099e-05 3.4367275e-05 2.9562318e-05 8.2871783e-10 -7.9011139e-07 7.9354752e-09"/>
+              <geom class="visual" mesh="rar_foot_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="rbl_abad_link" pos="-0.17449 0.062 0" gravcomp="1">
+        <inertial pos="0.027074453 -0.015458828 -9.4167931e-06" mass="0.45409769" fullinertia="0.000251027 0.0004874808 0.00054102144 -0.00015306 3.21747e-08 2.08886e-08"/>
+        <joint name="RBL_ABAD_JOINT" axis="1 0 0" range="-0.4887 0.4887" actuatorfrcrange="-43 43"/>
+        <geom class="visual" mesh="rbl_abad_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+        <body name="rbl_hip_link" pos="0 0.097412 0" quat="0.924756911 0 0.380558348 0" gravcomp="1">
+          <inertial pos="-0.0036453303 -0.042544196 -0.024246438" mass="1.5541843" fullinertia="0.0076543508 0.005414289 0.0033222307 0.00026018929 -0.00045282584 0.0016338439"/>
+          <joint name="RBL_HIP_JOINT" axis="0 1 0" range="0 0.5" actuatorfrcrange="-43 43"/>
+          <geom class="visual" mesh="rbl_hip_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+          <body name="rbl_knee_link" pos="0 0 -0.2" quat="0.731688869 0 -0.68163876 0" gravcomp="1">
+            <inertial pos="0.0076906034 0 -0.091770469" mass="0.20733416" fullinertia="0.0015906767 0.0016230863 4.9932184e-05 2.681e-10 3.0406347e-05 1.8098293e-08"/>
+            <joint name="RBL_KNEE_JOINT" axis="0 1 0" range="-1.22 0" actuatorfrcrange="-43 43"/>
+            <geom class="visual" mesh="rbl_knee_link" pos="0 0 0" rgba="0.49804 0.49804 0.49804 1"/>
+            <body name="rbl_foot_link" pos="0 0 -0.21366" gravcomp="1">
+              <inertial pos="-0.0047131623 0 -0.0089914197" mass="0.075975" fullinertia="3.0667099e-05 3.4367275e-05 2.9562318e-05 8.2871783e-10 -7.9011139e-07 7.9354752e-09"/>
+              <geom class="visual" mesh="rbl_foot_link" pos="0 0 0" rgba="0.75294 0.75294 0.75294 1"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <velocity name="base_x" joint="base_x" kv="4400"/>
+    <velocity name="base_y" joint="base_y" kv="4400"/>
+    <velocity name="base_yaw" joint="base_yaw" kv="600"/>
+    <position name="base_z" joint="base_z" kp="3000" dampratio="1" ctrlrange="-0.22 0"/>
+    <!-- The standing pose. -->
+    <position class="d1" name="FBL_ABAD_JOINT" joint="FBL_ABAD_JOINT" ctrlrange="-0.4887 0.4887" forcerange="-43 43"/>
+    <position class="d1" name="FBL_HIP_JOINT" joint="FBL_HIP_JOINT" ctrlrange="0 0.5" forcerange="-43 43"/>
+    <position class="d1" name="FBL_KNEE_JOINT" joint="FBL_KNEE_JOINT" ctrlrange="-1.22 0" forcerange="-43 43"/>
+    <position class="d1" name="FAR_ABAD_JOINT" joint="FAR_ABAD_JOINT" ctrlrange="-0.4887 0.4887" forcerange="-43 43"/>
+    <position class="d1" name="FAR_HIP_JOINT" joint="FAR_HIP_JOINT" ctrlrange="0 0.5" forcerange="-43 43"/>
+    <position class="d1" name="FAR_KNEE_JOINT" joint="FAR_KNEE_JOINT" ctrlrange="-1.22 0" forcerange="-43 43"/>
+    <position class="d1" name="RAR_ABAD_JOINT" joint="RAR_ABAD_JOINT" ctrlrange="-0.4887 0.4887" forcerange="-43 43"/>
+    <position class="d1" name="RAR_HIP_JOINT" joint="RAR_HIP_JOINT" ctrlrange="0 0.5" forcerange="-43 43"/>
+    <position class="d1" name="RAR_KNEE_JOINT" joint="RAR_KNEE_JOINT" ctrlrange="-1.22 0" forcerange="-43 43"/>
+    <position class="d1" name="RBL_ABAD_JOINT" joint="RBL_ABAD_JOINT" ctrlrange="-0.4887 0.4887" forcerange="-43 43"/>
+    <position class="d1" name="RBL_HIP_JOINT" joint="RBL_HIP_JOINT" ctrlrange="0 0.5" forcerange="-43 43"/>
+    <position class="d1" name="RBL_KNEE_JOINT" joint="RBL_KNEE_JOINT" ctrlrange="-1.22 0" forcerange="-43 43"/>
+  </actuator>
+</mujoco>

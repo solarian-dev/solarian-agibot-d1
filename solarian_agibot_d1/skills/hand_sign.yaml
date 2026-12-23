@@ -1,0 +1,29 @@
+# What each hand sign does on the D1, over solarian-hand-signs' own defaults
+# (the hold, the filters, the camera). A project overrides any of them in
+# conf/skills/hand_sign.yaml; an entry there replaces the one here whole, so it
+# needs both skill and params.
+#
+# Only postures and short walks, at most 0.3 m and 45 deg, whatever a project
+# sets. Open_Palm always stops and cannot be mapped. Left and right are the
+# dog's: lateral_m and turn_deg are positive to its left.
+commands:
+    Closed_Fist:    {skill: posture, params: {posture: lock}}
+    Thumb_Down:     {skill: posture, params: {posture: lie_down}}
+    Thumb_Up:       {skill: posture, params: {posture: stand_up}}
+    Pointing_Up:    {skill: walk, params: {forward_m: 0.3}}
+    Pointing_Down:  {skill: walk, params: {forward_m: -0.3}}
+    Pointing_Left:  {skill: walk, params: {lateral_m: 0.3}}
+    Pointing_Right: {skill: walk, params: {lateral_m: -0.3}}
+    Thumb_Left:     {skill: walk, params: {turn_deg: 45}}
+    Thumb_Right:    {skill: walk, params: {turn_deg: -45}}
+
+# Only the top middle of the image is read, 35% of its width and 42% of its
+# height: with 50% of the width MediaPipe did not find one palm shown at 2 m,
+# and from 48% of the height the other hand, hanging, came into view there and
+# blocked the commands, which take a single hand. Upright palms, and most leaning ones, were
+# read in it at 1 m and 2 m, with either hand (one person). A palm outside it,
+# or outside the camera's view, does not stop: standing level, at 1 m, that
+# includes one at face height or above. A deployment whose camera is not
+# the dog's sets hand_sign_crop: null, for the whole image; one that extends it
+# inherits that null.
+crop: ${oc.select:deployment.hand_sign_crop,[0.325, 0.0, 0.35, 0.42]}

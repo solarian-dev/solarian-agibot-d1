@@ -1,0 +1,309 @@
+"""The D1's walking base.
+
+It runs as a thread of the robot process: every D1 bus shares one bridge to
+the robot (:mod:`solarian_agibot_d1.bridge`), and a bridge lives in one
+process.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+
+import numpy as np
+from pydantic import field_validator
+from solarian.core.action import ActionType, ModuleAction, action_handler
+from solarian.core.data import PosData
+from solarian.core.execution import ExecutionMode
+from solarian_agibot.action import AgibotAction
+from solarian_agibot.event import AgibotEvent
+from solarian_agibot.base import AgibotBaseConfig, AgibotBaseModule
+
+from solarian_agibot_d1.actions import D1Action
+from solarian_agibot_d1.actuator import D1BaseAxis
+from solarian_agibot_d1.bus import D1Bus, height_percent
+from solarian_agibot_d1.events import D1Event
+from solarian_agibot_d1.common.operator import OperatorEvents
+from solarian_agibot_d1.protocol import Cmd
+
+logger = logging.getLogger("module")
+
+#: The height axis: 0 lying, 100 standing.
+LYING, STANDING = 0.0, 100.0
+#: s a posture change takes in sim; the real dog took about 4 s to stand.
+SIM_POSTURE_S = 2.0
+#: s between two logs that a walk is refused because the dog is not standing or is locked.
+NOT_STANDING_LOG_S = 5.0
+#: The posture each code is, as D1Event.POSTURE_REFUSED names it.
+POSTURE_NAMES = {Cmd.STAND_UP: "stand_up", Cmd.SIT_DOWN: "lie_down", Cmd.LOCK: "lock"}
+
+
+class D1BaseConfig(AgibotBaseConfig):
+    #: s between the bridge's cycle-timing lines; 0 logs none.
+    bridge_report_every_s: float = 10.0
+
+    @field_validator("bridge_report_every_s")
+    @classmethod
+    def _report_every(cls, value: float) -> float:
+        if value != 0 and not 1.0 <= value <= 60.0:
+            raise ValueError(f"bridge_report_every_s must be 0 (no lines) or 1 to 60 s, not {value}")
+        return value
+
+
+class D1BaseModule(OperatorEvents, AgibotBaseModule):
+    """The D1's walking base: its planar pose in the odometry frame, commanded by twist.
+
+    It also speaks for the whole robot about who has it. The robot starts
+    under its remote, reported as :attr:`AgibotEvent.OPERATOR_TOOK_OVER`;
+    :attr:`AgibotAction.RESUME_CONTROL` asks the robot for control, and
+    :attr:`AgibotEvent.CONTROL_RESUMED` follows once the robot confirms it.
+    A person taking the robot with its remote's app, a lost link or a low
+    battery is reported as a takeover again. :attr:`D1Action.STAND_UP` and
+    :attr:`D1Action.LIE_DOWN` change its posture; ``height`` reports it, 0
+    lying to 100 standing. :attr:`D1Action.LOCK` locks the standing dog
+    (``0x9B``): it stays up and the base does not walk it (zeros stream, and
+    it logs why) until a stand up or lie down is sent.
+
+    In sim nobody takes over, the dog starts standing, and a posture lowers
+    or raises the body over :data:`SIM_POSTURE_S`; as on the robot, it does
+    not walk unless it stands, nor while locked.
+    """
+
+    execution_mode = ExecutionMode.THREAD
+    config_class = D1BaseConfig
+    bridge_bus_class = D1Bus
+
+    x = D1BaseAxis()
+    y = D1BaseAxis()
+    yaw = D1BaseAxis()
+    height = D1BaseAxis()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        #: In sim: the height the posture asks for, and the one driven now.
+        self.sim_height_target = STANDING
+        self.sim_height = STANDING
+        self._sim_height_at: float | None = None
+        self._not_standing_logged_at = -NOT_STANDING_LOG_S
+        #: Whether a lock was sent and no stand up or lie down since. Kept
+        #: through a takeover: the base walks again only after one is sent.
+        #: ASSUMPTION, not yet seen on the robot: that 0x7A takes the real dog out of lock.
+        self.locked = False
+        self._sim_disarmed = False
+        self._brake_token: str | None = None
+        self._brake_until = 0.0
+        self._pending: tuple[str, str, float] | None = None
+        self._still_since: float | None = None
+        self._sim_pose: np.ndarray | None = None
+
+    def connect(self, calibration: dict | None = None):
+        super().connect(calibration)
+        # The bridge exists once the bus has attached to it.
+        if (bridge := self.bridge()) is not None:
+            bridge.report_every_s = self.cfg.bridge_report_every_s
+
+    def _stop_ramp(self) -> None:
+        """Stop at once, not at the acceleration limits: the robot is not walking on Solarian's twist."""
+        self._halt()
+        self.twist = np.zeros(3)
+
+    def _track(self, command: str, token: str | None) -> None:
+        self._result(False, "superseded")
+        if token:
+            self._pending = (command, token, time.monotonic())
+            self._still_since = None
+            self._sim_pose = None
+
+    def _result(self, ok: bool, why: str) -> None:
+        if self._pending:
+            command, token, _ = self._pending
+            self._pending = None
+            self.emit(D1Event.BASE_RESULT, request_id=token, command=command, ok=ok, why=why)
+
+    def _check_result(self, bridge) -> None:
+        if not self._pending:
+            return
+        command, _, issued = self._pending
+        now = time.monotonic()
+        if now - issued > 7.0:
+            self._result(False, "timeout")
+            return
+        if bridge is not None:
+            sample = bridge.measured_pose()
+            if sample is None:
+                self._result(False, "no control or stale feedback")
+                return
+            stamp, still, mode, raw = sample
+            if stamp <= issued:
+                return
+            height = height_percent(raw) if raw is not None and math.isfinite(raw) and raw > 0 else None
+        else:
+            if self._sim_disarmed:
+                self._result(False, "link")
+                return
+            axes = ("x", "y", "yaw", "height")
+            values = self.read_sensors(PosData, list(axes))
+            pose = np.array([values[axis]["value"] for axis in axes])
+            still = self._sim_pose is not None and np.all(np.abs(pose - self._sim_pose) < [0.003, 0.003, 0.01, 0.5])
+            if not still:
+                self._sim_pose = pose
+            stamp, height = now, pose[3]
+            mode = "stay" if self.locked else ("init" if height <= 5 else "rl")
+        matches = command == "stop"
+        if height is not None:
+            matches |= command == "lie_down" and mode == "init" and height <= 5
+            matches |= command == "stand_up" and mode == "rl" and height >= 95
+            # "stay" is the emulator's lock and the RC tour's suspected
+            # equivalent. Report only the observed still stance to the user.
+            matches |= command == "lock" and mode in ("stay", "lock") and height >= 95
+        if not (still and matches):
+            self._still_since = None
+        elif self._still_since is None:
+            # All three streams must advance past this observation. A faster
+            # feedback stream cannot turn one frozen odometry sample into two.
+            self._still_since = max(now, stamp)
+        elif stamp - self._still_since >= 0.16:
+            self._result(True, "measured")
+
+    def _braking(self) -> bool:
+        return self._brake_token is not None or time.monotonic() < self._brake_until
+
+    @action_handler(D1Action.VOICE_BRAKE)
+    def _voice_brake(self, action: ModuleAction, t_now: float) -> bool:
+        if "ack" in action.params:
+            if action.params["ack"] == self._brake_token:
+                self._brake_token = None
+            return True
+        self._stop_ramp()
+        self._brake_until = time.monotonic() + 1.0
+        token = action.params.get("request_id")
+        # A stop originating at the controller already preempted its skill.
+        # It cannot acknowledge or replace a pending local brake, nor can one without an id.
+        if token and not action.params.get("controller_stop"):
+            self._brake_token = token
+        self._track("stop", token)
+        return True
+
+    @action_handler(ActionType.RELAX)
+    def _handle_relax(self, action: ModuleAction, t_now: float) -> bool:
+        """Stop walking. The base has no motors to relax, and a relaxed module
+        takes no step: it would neither walk again nor report a takeover."""
+        self._stop_ramp()
+        return True
+
+    @action_handler(ActionType.HOLD_SAFE)
+    def _handle_hold_safe(self, action: ModuleAction, t_now: float) -> bool:
+        self._stop_ramp()
+        self._result(False, "link")
+        if (bridge := self.bridge()) is not None:
+            bridge.link_lost("controller link lost")
+        elif not self._sim_disarmed:
+            self._sim_disarmed = True
+            self.emit(AgibotEvent.OPERATOR_TOOK_OVER, by="link")
+        return True
+
+    @action_handler(ActionType.SET_VELOCITY)
+    def _handle_set_velocity(self, action: ModuleAction, t_now: float) -> bool:
+        if "_walk_since" in action.params and (bridge := self.bridge()) is not None:
+            if action.params["_walk_since"] != bridge.walk_since:
+                self._stop_ramp()
+                return True
+        return super()._handle_set_velocity(action, t_now)
+
+    @action_handler(AgibotAction.HAND_OVER)
+    def _handle_hand_over(self, action: ModuleAction, t_now: float) -> bool:
+        self._stop_ramp()
+        self._result(False, "hand_over")
+        if (bridge := self.bridge()) is not None:
+            bridge.hand_over()
+        elif not self._sim_disarmed:
+            self._sim_disarmed = True
+            self.emit(AgibotEvent.OPERATOR_TOOK_OVER, by="hand_over")
+        return True
+
+    @action_handler(AgibotAction.RESUME_CONTROL)
+    def _handle_resume_control(self, action: ModuleAction, t_now: float) -> bool:
+        self._stop_ramp()
+        self._brake_token = None
+        if self._sim_disarmed:
+            self._sim_disarmed = False
+            self.emit(AgibotEvent.CONTROL_RESUMED)
+            return True
+        return super()._handle_resume_control(action, t_now)
+
+    def control_step(self):
+        bridge = self.bridge()
+        # While the bridge cannot command, a twist ramped meanwhile must not
+        # walk the robot the moment it can.
+        if self._braking() or self._sim_disarmed or (bridge is not None and not bridge.can_command):
+            self._stop_ramp()
+        if bridge is None:
+            self._sim_posture_step()
+        elif not self.locked:
+            # A posture transition can happen entirely between two module ticks.
+            since = bridge.walk_since
+            if since is None or self.t_last_command < since:
+                self._refuse_walk("discarding a walk outside the current standing interval")
+        if self.locked:
+            self._refuse_walk("the dog is locked; it does not walk until it is sent a stand up")
+        super().control_step()
+        self._check_result(bridge)
+
+    def _refuse_walk(self, why: str) -> None:
+        """Stream zeros, and say why at most every NOT_STANDING_LOG_S while a walk is asked."""
+        now = time.monotonic()
+        if np.any(self.target_twist) and now - self._not_standing_logged_at >= NOT_STANDING_LOG_S:
+            self._not_standing_logged_at = now
+            logger.info("Module '%s': %s", self.name, why)
+        self._stop_ramp()
+
+    def _sim_posture_step(self) -> None:
+        now = time.monotonic()
+        dt = 0.0 if self._sim_height_at is None else min(now - self._sim_height_at, 2.0 / self.frequency)
+        self._sim_height_at = now
+        reach = (STANDING - LYING) / SIM_POSTURE_S * dt
+        self.sim_height += max(-reach, min(reach, self.sim_height_target - self.sim_height))
+        if not self._sim_standing():
+            self._refuse_walk("the dog is not standing; it does not walk until it is")
+        self.write_actuators({"height": PosData(value=float(self.sim_height))})
+
+    def _sim_standing(self) -> bool:
+        return self.sim_height >= STANDING and self.sim_height_target >= STANDING
+
+    def _posture(self, code: Cmd, request_id: str | None = None) -> bool:
+        self._stop_ramp()
+        if self._braking():
+            why = "braking"
+        elif (bridge := self.bridge()) is not None:
+            why = bridge.posture(code)
+        elif self._sim_disarmed:
+            why = "link"
+        elif code == Cmd.LOCK and not self._sim_standing():
+            why = "not standing"
+        else:
+            why = None
+            if code != Cmd.LOCK:
+                self.sim_height_target = STANDING if code == Cmd.STAND_UP else LYING
+            logger.info("Module '%s': %s in sim", self.name, code.name)
+        if why is not None:
+            self.emit(D1Event.POSTURE_REFUSED, posture=POSTURE_NAMES[code], why=why)
+            if request_id:
+                self.emit(D1Event.BASE_RESULT, command=POSTURE_NAMES[code], request_id=request_id, ok=False, why=why)
+        else:
+            self.locked = code == Cmd.LOCK
+            self._track(POSTURE_NAMES[code], request_id)
+        # True whatever happened: False would stop the module.
+        return True
+
+    @action_handler(D1Action.STAND_UP)
+    def _handle_stand_up(self, action: ModuleAction, t_now: float) -> bool:
+        return self._posture(Cmd.STAND_UP, action.params.get("request_id"))
+
+    @action_handler(D1Action.LIE_DOWN)
+    def _handle_lie_down(self, action: ModuleAction, t_now: float) -> bool:
+        return self._posture(Cmd.SIT_DOWN, action.params.get("request_id"))
+
+    @action_handler(D1Action.LOCK)
+    def _handle_lock(self, action: ModuleAction, t_now: float) -> bool:
+        return self._posture(Cmd.LOCK, action.params.get("request_id"))

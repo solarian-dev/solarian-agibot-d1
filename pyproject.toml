@@ -1,0 +1,69 @@
+[project]
+name = "solarian-agibot-d1"
+version = "0.2.0"
+description = "Agibot D1 quadruped (D1 Ultra only) for Solarian: the walking base module and the bridge that drives the real robot over its L1 protocol (JSON over UDP)"
+authors = [
+    {name = "Raul Garreta", email = "raul@solarian.dev"}
+]
+readme = "README.md"
+# The code is Apache-2.0. The body model and meshes under assets/ are
+# ZsiBot's, under BSD-3-Clause (assets/LICENSE-zsibot-model), which ships as a
+# license file too.
+license = "Apache-2.0 AND BSD-3-Clause"
+license-files = [
+    "LICENSE",
+    "NOTICE",
+    "solarian_agibot_d1/assets/LICENSE-zsibot-model",
+]
+requires-python = ">=3.10"
+dependencies = [
+    "solarian>=0.11.0",
+    # The walking base, its actions and events; the plumbing under the
+    # modules is in solarian_agibot_d1.common.
+    "solarian-agibot>=0.2.1",
+    # D1HandSignSkill is its HandSignSkill with the D1's mapping and caps.
+    "solarian-hand-signs>=0.1.0",
+    "numpy",
+    # D1CameraModule decodes the dog's H.264 stream (solarian depends on it too).
+    "av>=14",
+]
+
+[project.urls]
+Repository = "https://github.com/solarian-dev/solarian-agibot-d1"
+Issues = "https://github.com/solarian-dev/solarian-agibot-d1/issues"
+
+[project.optional-dependencies]
+# solarian[sim] brings MuJoCo, which the sim body's tests need.
+dev = ["pytest", "solarian[sim]", "tomli; python_version < '3.11'"]
+# To recognize the signs. MediaPipe itself goes in with --no-deps, see the README.
+signs = ["solarian-hand-signs[mediapipe]"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["solarian_agibot_d1*"]
+
+# `solarian install` copies templates/<folder>/<name>.yaml to conf/<folder>/<name>.yaml.
+# `solarian agent sync` adds agent/AGENTS.md to each project's agent files.
+[tool.setuptools.package-data]
+solarian_agibot_d1 = [
+    "templates/*/*.yaml",
+    "agent/*.md",
+    "assets/d1_body.xml",
+    # The sim body's meshes and their license: ZsiBot's genisom_l1 model, BSD-3-Clause.
+    "assets/meshes/*.STL",
+    "assets/LICENSE-zsibot-model",
+    "skills/*.yaml",
+]
+
+[project.entry-points."solarian.actuators"]
+agibot-d1 = "solarian_agibot_d1.actuator:D1BaseAxis"
+
+[project.entry-points."solarian.actuator_buses"]
+agibot-d1 = "solarian_agibot_d1.bus:D1Bus"
+
+[project.entry-points."solarian.modules"]
+agibot-d1-base = "solarian_agibot_d1.module:D1BaseModule"
+agibot-d1-camera = "solarian_agibot_d1.camera:D1CameraModule"

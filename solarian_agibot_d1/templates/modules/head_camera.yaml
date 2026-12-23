@@ -1,0 +1,34 @@
+# The D1's head camera (solarian_agibot_d1.camera.D1CameraModule): what
+# the agent, the dashboard and the hand signs see. In sim it renders the
+# MuJoCo camera named under `sim`.
+#
+# Its source is the deployment's `d1_camera`:
+#   rtsp           the dog's stream, rtsp://$SOLARIAN_D1_HOST:<rtsp_port>/<rtsp_path>
+#                  (contacting the dog: turn it on only when that is allowed)
+#   webcam:<index> a camera of this computer
+#   fake           black frames (the default)
+enabled: ${oc.select:deployment.head_camera_enabled,true}
+camera_port: ${oc.select:deployment.d1_camera,fake}
+frequency: 10
+# s from the picture to its packet's arrival here, which the source sets: for
+# rtsp, the dog's encoder and Wi-Fi, to be estimated in your deployment.
+# Decoding here is measured.
+receive_latency: ${oc.select:deployment.d1_camera_latency,0.0}
+sensors:
+  camera:
+    port: ${camera_port}
+    # The stream is 1920x1080 (16:9), shrunk on each read.
+    width: 640
+    height: 360
+    resize_width: 640
+    resize_height: 360
+    fps: 10
+    rotation: 0
+    channels: 3
+    color_mode: rgb
+    rtsp_port: 8554
+    rtsp_path: test
+    stale_s: 1.0
+    report_every_s: ${oc.select:deployment.d1_camera_report_every_s,0}
+    sim:
+      camera: head_cam

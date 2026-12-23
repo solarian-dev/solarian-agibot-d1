@@ -1,0 +1,6 @@
+Solarian Agibot D1 plugin
+Copyright 2026 PrimaryKey Inc.
+
+This product includes software developed by PrimaryKey Inc.
+
+The D1 body model and meshes under solarian_agibot_d1/assets/ (d1_body.xml and meshes/) are built from ZsiBot's ZSL-1 model (zsibot/genisom_model, genisom_l1), Copyright (c) 2025 ZsiBot, under the BSD 3-Clause License (solarian_agibot_d1/assets/LICENSE-zsibot-model).

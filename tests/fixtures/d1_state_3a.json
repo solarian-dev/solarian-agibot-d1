@@ -1,0 +1,442 @@
+{
+ "dev_info": {
+  "battery": {
+   "current": -790,
+   "error": 527,
+   "power": 22,
+   "temp": 38000,
+   "volt": 41955
+  },
+  "motor": [
+   {
+    "current": 0,
+    "error": 1,
+    "position": "right_front_a",
+    "temp": 43,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "right_front_h",
+    "temp": 39,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "right_front_k",
+    "temp": 40,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 0,
+    "position": "right_front_f",
+    "temp": 0,
+    "volt": 0
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "left_front_a",
+    "temp": 44,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "left_front_h",
+    "temp": 40,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "left_front_k",
+    "temp": 40,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 0,
+    "position": "left_front_f",
+    "temp": 0,
+    "volt": 0
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "right_rear_a",
+    "temp": 41,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "right_rear_h",
+    "temp": 38,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "right_rear_k",
+    "temp": 38,
+    "volt": 43
+   },
+   {
+    "current": 0,
+    "error": 0,
+    "position": "right_rear_f",
+    "temp": 0,
+    "volt": 0
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "left_rear_a",
+    "temp": 41,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "left_rear_h",
+    "temp": 38,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 1,
+    "position": "left_rear_k",
+    "temp": 39,
+    "volt": 42
+   },
+   {
+    "current": 0,
+    "error": 0,
+    "position": "left_rear_f",
+    "temp": 0,
+    "volt": 0
+   }
+  ],
+  "type": "dev_info"
+ },
+ "dog_state": {
+  "angle": 0.9779207110404968,
+  "angle_speed": -0.005596966482698917,
+  "bluetooth_mac": "00:00:00:00:00:00",
+  "dev_name": "D1-FAKE",
+  "mac": "00:00:00:00:00:00",
+  "model": "XG",
+  "power": 22,
+  "shift_speed": -0.0014892267063260078,
+  "sn": "FAKE-D1-0000",
+  "speed": -0.002204003045335412,
+  "ssid": "FAKE-SSID",
+  "temp": 64.692,
+  "type": "dog_state"
+ },
+ "fault_info": {
+  "faults": [
+   {
+    "error_code": 8194,
+    "info": "logitech connect fail, reconnect",
+    "level": "warn",
+    "module": "app",
+    "submodule": "logitech_connect"
+   }
+  ],
+  "type": "fault_info"
+ },
+ "feedback": {
+  "control_mode": "init",
+  "function": "remote",
+  "motion_mode": "forbid",
+  "motion_type": "forbid",
+  "motor_temp": [
+   43,
+   39,
+   40,
+   0,
+   44,
+   40,
+   40,
+   0,
+   41,
+   38,
+   38,
+   0,
+   41,
+   38,
+   39,
+   0
+  ],
+  "target_id": -1,
+  "temp_flag": 0,
+  "type": "feedback"
+ },
+ "imu_info": {
+  "acc": [
+   0.4109392762184143,
+   -0.6072103381156921,
+   9.97712230682373
+  ],
+  "gyro": [
+   0.0031584519892930984,
+   -0.00855680089443922,
+   -0.005596966482698917
+  ],
+  "quat": [
+   0.8825407028198242,
+   -0.014710130169987679,
+   -0.03315870091319084,
+   0.4688348174095154
+  ],
+  "rpy": [
+   -0.05714475363492966,
+   -0.04474949836730957,
+   0.9779207110404968
+  ],
+  "type": "imu_info"
+ },
+ "leg_joint_info": {
+  "leg_joint_info": {
+   "leg_abad_joint": [
+    -0.4330553710460663,
+    0.49389001727104187,
+    -0.47959616780281067,
+    0.47540000081062317
+   ],
+   "leg_abad_joint_torque": [
+    0.001373291015625,
+    0.002288818359375,
+    -0.004119873046875,
+    -0.004119873046875
+   ],
+   "leg_abad_joint_vel": [
+    -0.0089263916015625,
+    -0.0188446044921875,
+    -0.0168609619140625,
+    -0.0049591064453125
+   ],
+   "leg_foot_joint": [
+    0.0,
+    -0.0,
+    0.0,
+    -0.0
+   ],
+   "leg_foot_joint_torque": [
+    0.0,
+    -0.0,
+    0.0,
+    -0.0
+   ],
+   "leg_foot_joint_vel": [
+    0.0,
+    -0.0,
+    0.0,
+    -0.0
+   ],
+   "leg_hip_joint": [
+    1.0666794776916504,
+    1.1349632740020752,
+    1.4214515686035156,
+    1.1589958667755127
+   ],
+   "leg_hip_joint_torque": [
+    -0.002288818359375,
+    0.003204345703125,
+    -0.001373291015625,
+    0.000457763671875
+   ],
+   "leg_hip_joint_vel": [
+    0.0069427490234375,
+    0.0069427490234375,
+    -0.0128936767578125,
+    -0.0029754638671875
+   ],
+   "leg_knee_joint": [
+    -2.725861072540283,
+    -2.717468738555908,
+    -2.726624011993408,
+    -2.738068103790283
+   ],
+   "leg_knee_joint_torque": [
+    -0.000457763671875,
+    -0.000457763671875,
+    -0.001373291015625,
+    0.000457763671875
+   ],
+   "leg_knee_joint_vel": [
+    -0.0327301025390625,
+    0.0069427490234375,
+    0.0208282470703125,
+    -0.0069427490234375
+   ]
+  },
+  "type": "leg_joint_info"
+ },
+ "navigation_state": {
+  "current_goal": {
+   "orientation": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "current_pose": {
+   "orientation": [
+    -0.014710130169987679,
+    -0.03315870091319084,
+    0.4688348174095154,
+    0.8825407028198242
+   ],
+   "position": [
+    0.07952165603637695,
+    -0.019323788583278656,
+    0.05693426728248596
+   ]
+  },
+  "estimated_time_remaining_to_current": 0.0,
+  "estimated_time_remaining_to_final": 0.0,
+  "function_id": 0,
+  "navigation_time": 0.0,
+  "remaining_distance_to_current": 0.0,
+  "remaining_distance_to_final": 0.0,
+  "state": 0,
+  "type": "navigation_state"
+ },
+ "odom_info": {
+  "omega_body": [
+   0.0031584519892930984,
+   -0.00855680089443922,
+   -0.005596966482698917
+  ],
+  "omega_world": [
+   0.009240467101335526,
+   -0.0021459260024130344,
+   -0.004952723626047373
+  ],
+  "position": [
+   0.07952165603637695,
+   -0.019323788583278656,
+   0.05693426728248596
+  ],
+  "time_stamp": 1797437104499171899,
+  "type": "odom_info",
+  "v_body": [
+   -0.002204003045335412,
+   -0.0014892267063260078,
+   0.012710965238511562
+  ],
+  "v_world": [
+   -0.0009185905801132321,
+   -0.0027251054998487234,
+   0.012663887813687325
+  ]
+ },
+ "resources": {
+  "info": [
+   {
+    "context_switch": 0,
+    "cpu_usage": 28,
+    "memory_usage": 185,
+    "name": "component_container_isolated"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "mc_ctrl"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "image_publisher_node"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "detection2d_node"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "component_container_isolated"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "slam"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "localization"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "dog_task"
+   },
+   {
+    "context_switch": 0,
+    "cpu_usage": 0,
+    "memory_usage": 0,
+    "name": "spline_daemon"
+   }
+  ],
+  "type": "resources"
+ },
+ "speed_set": {
+  "high": {
+   "x": 3.0,
+   "y": 1.0,
+   "yaw": 3.0
+  },
+  "level": "low",
+  "low": {
+   "x": 1.0,
+   "y": 0.5,
+   "yaw": 1.0
+  },
+  "mid": {
+   "x": 2.0,
+   "y": 0.800000011920929,
+   "yaw": 2.0
+  },
+  "type": "speed_set"
+ },
+ "target_detection": {
+  "detection": [],
+  "type": "target_detection"
+ },
+ "version": {
+  "type": "version",
+  "version": {
+   "device_data_handler": "0.2.6",
+   "dog_task": "0.6.4",
+   "loc": "0.0.0",
+   "mc": "0.5.1-xg",
+   "motor": "0.0.0",
+   "nav": "0.6.5-r2",
+   "perception": "0.5.2",
+   "power_board": "1.0.2",
+   "spline_board": "1.0.4"
+  }
+ }
+}
