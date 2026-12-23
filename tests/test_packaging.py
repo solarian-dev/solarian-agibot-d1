@@ -46,7 +46,7 @@ def test_entry_point_resolves_to_the_named_class(group, name, target):
 
 
 def test_the_hand_signs_come_from_their_own_plugin():
-    assert "solarian-hand-signs>=0.1.0" in PYPROJECT["project"]["dependencies"]
+    assert "solarian-hand-signs>=0.1.1" in PYPROJECT["project"]["dependencies"]
     assert PYPROJECT["project"]["optional-dependencies"]["signs"] == ["solarian-hand-signs[mediapipe]"]
     assert PYPROJECT["project"]["version"] == "0.2.0"
 

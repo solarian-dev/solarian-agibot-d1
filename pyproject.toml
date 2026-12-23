@@ -22,7 +22,7 @@ dependencies = [
     # modules is in solarian_agibot_d1.common.
     "solarian-agibot>=0.2.1",
     # D1HandSignSkill is its HandSignSkill with the D1's mapping and caps.
-    "solarian-hand-signs>=0.1.0",
+    "solarian-hand-signs>=0.1.1",
     "numpy",
     # D1CameraModule decodes the dog's H.264 stream (solarian depends on it too).
     "av>=14",
