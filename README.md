@@ -23,7 +23,9 @@ with one D1 Ultra:
 - **Read only:** the hand signs, with the dog's camera and nothing commanded.
 - **Not done:** any hand sign or palm acting on the dog, a completed walk to a
   goal, how it brakes when the link is lost, taking it back with the remote while
-  it walks, and leaving lock with a stand up.
+  it walks, and leaving lock with a stand up. How this version gives control back
+  (repeated until the robot confirms it, after zeros if the dog walked) was tested
+  only against the emulator.
 
 Pauses of 0.5 s or more in the dog's state were frequent over Wi-Fi. Each one
 disarms the base until a person takes control again.
@@ -33,6 +35,15 @@ disarms the base until a person takes control again.
 ```bash
 pip install solarian-agibot-d1
 ```
+
+Or from a clone, which works before the package is on PyPI:
+
+```bash
+git clone https://github.com/solarian-dev/solarian-agibot-d1
+pip install ./solarian-agibot-d1
+```
+
+### To recognize hand signs
 
 The hand signs come from the
 [solarian-hand-signs](https://github.com/solarian-dev/solarian-hand-signs) plugin, a
@@ -46,12 +57,15 @@ pip install "solarian-agibot-d1[signs]"
 pip install --no-deps "mediapipe>=1.4,<2"
 ```
 
+From a clone, the first line is `pip install "./solarian-agibot-d1[signs]"`.
+`pip check` then says that `opencv-contrib-python` is missing: that is expected.
+
 MediaPipe sends Google metrics about its performance and use, not the images: see
 Privacy in the [solarian-hand-signs README](https://github.com/solarian-dev/solarian-hand-signs#readme).
 
 ## Quick start in simulation
 
-No robot is contacted here. Create a project and seed its configs:
+No robot is contacted here, and MediaPipe is not needed. Create a project and seed its configs:
 
 ```bash
 pip install "solarian[sim]"
@@ -61,6 +75,9 @@ solarian install agibot-d1
 solarian install hand-signs
 mkdir -p assets
 ```
+
+With a clone beside the project, use `solarian install ../solarian-agibot-d1` for
+the first of the two installs.
 
 `my_d1/robot.py`:
 
@@ -150,8 +167,37 @@ class MyD1Action(Action):
 </mujoco>
 ```
 
-`my_d1/controller.py` is under [The hand signs](#the-hand-signs). Then, each in its
-own terminal:
+`my_d1/controller.py`:
+
+```python
+from solarian.core import Controller
+from solarian.core.action import Action, ActionType
+from solarian.core.event import EventType, event_handler
+from solarian.core.skill import Tool
+from solarian_agibot.action import AgibotAction
+from solarian_agibot.skills import WalkSkill
+from solarian_agibot_d1.skills import D1PostureSkill, D1StopSkill
+
+
+class MyD1Controller(Controller):
+    tools = {
+        "walk": Tool(WalkSkill, {"base": "base"}),
+        "posture": Tool(D1PostureSkill, {"base": "base"}),
+        "stop": Tool(D1StopSkill, {"base": "base"}),
+    }
+
+    @event_handler(EventType.KEY_DOWN)
+    def on_key(self, event):
+        # A person takes the dog and gives it back: never the agent.
+        asked = {"t": AgibotAction.RESUME_CONTROL, "p": AgibotAction.HAND_OVER}.get(event.data.get("key"))
+        if asked is not None:
+            self.send_action(Action(
+                action_type=ActionType.MODULE_ACTION,
+                data={"base": {"action_type": asked, "data": {}, "params": {}}},
+            ))
+```
+
+Then, each in its own terminal:
 
 ```bash
 solarian run-server
@@ -159,9 +205,12 @@ solarian run-robot --sim --view
 solarian run-controller
 ```
 
-In sim the dog starts standing and nobody has to take control. The simulated camera
-sees no hands: to try the signs, set `hand_sign_webcam: 0` and `hand_sign_crop: null`
-in the deployment.
+In sim the dog starts standing and nobody has to take control. On the real dog, `t`
+takes control and `p` gives it back.
+
+To try the hand signs, install [MediaPipe](#to-recognize-hand-signs), use the
+controller under [The hand signs](#the-hand-signs) and, as the simulated camera sees
+no hands, set `hand_sign_webcam: 0` and `hand_sign_crop: null` in the deployment.
 
 ## Modules and skills
 
@@ -209,7 +258,8 @@ whatever that setting says. Each change of the robot's `feedback`
 the base does not walk it (zeros, and a log saying why) until a stand up or
 lie down is sent, through a takeover too. Locked, the dog reported
 `control_mode` `stay` under the remote. That `0x7A` (stand up) takes the real
-dog out of lock has not been confirmed. In sim the dog stays standing and refuses to walk the same way.
+dog out of lock has not been confirmed. In sim the dog stays standing and
+refuses to walk the same way.
 
 `D1PostureSkill` takes one `posture` parameter, `stand_up`, `lie_down` or
 `lock`. It holds the base at zero twist until the odometry is still for
@@ -302,7 +352,8 @@ and `walk` (solarian-agibot's `WalkSkill`). Bind the skill with
 driving preempts it, and the palm's stop with it. The skill only reports: the
 controller acts on each sign, the palm's stop included. With that plugin's
 `SignCommands`, override `on_hand_sign_stop` to start `D1StopSkill` too: its
-default only ends the running skills.
+default only ends the running skills. The whole controller, which needs
+[MediaPipe](#to-recognize-hand-signs) even in sim:
 
 ```python
 from solarian.core import Controller
@@ -341,8 +392,6 @@ class MyD1Controller(SignCommands, Controller):
                 data={"base": {"action_type": asked, "data": {}, "params": {}}},
             ))
 ```
-
-On the real dog, `t` takes control and `p` gives it back.
 
 A project changes the mapping, or any of solarian-hand-signs' settings, in
 `conf/skills/hand_sign.yaml`. An entry replaces the default one whole, so it

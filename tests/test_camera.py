@@ -185,7 +185,7 @@ def test_the_decoder_gives_each_frame_as_its_packet_goes_in(stream):
     with av.open(stream) as container:
         video = container.streams.video[0]
         camera.low_delay(video)
-        assert video.thread_type.name == "SLICE" and video.codec_context.flags & av.codec.context.Flags.low_delay
+        assert video.codec_context.thread_type.name == "SLICE" and video.codec_context.flags & av.codec.context.Flags.low_delay
         lags = []
         held = 0
         for packet in container.demux(video):
@@ -267,7 +267,7 @@ def test_packets_that_decode_to_no_frame_reopen_the_source(monkeypatch):
     monkeypatch.setattr(camera, "NO_FRAME_S", 0.05)
 
     class Silent:
-        streams = types.SimpleNamespace(video=[types.SimpleNamespace(thread_type=None, codec_context=types.SimpleNamespace(flags=0))])
+        streams = types.SimpleNamespace(video=[types.SimpleNamespace(codec_context=types.SimpleNamespace(thread_type=None, flags=0))])
 
         def __enter__(self):
             return self
@@ -287,7 +287,7 @@ def test_packets_that_decode_to_no_frame_reopen_the_source(monkeypatch):
     assert bus._rates.received >= 2 and bus._rates.decoded == 0
     # And the reader set its decoder to low delay.
     video = Silent.streams.video[0]
-    assert video.thread_type == "SLICE" and video.codec_context.flags & av.codec.context.Flags.low_delay
+    assert video.codec_context.thread_type == "SLICE" and video.codec_context.flags & av.codec.context.Flags.low_delay
 
 
 def test_a_webcam_frame_is_resized_on_read():

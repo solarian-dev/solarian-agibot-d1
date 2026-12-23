@@ -87,7 +87,7 @@ def low_delay(stream) -> None:
     """
     from av.codec.context import Flags
 
-    stream.thread_type = "SLICE"
+    stream.codec_context.thread_type = "SLICE"
     stream.codec_context.flags |= Flags.low_delay
 
 
