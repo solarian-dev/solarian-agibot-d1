@@ -43,7 +43,7 @@ dependencies. The `signs` extra brings the one other package it needs:
 
 ```bash
 pip install "solarian-agibot-d1[signs]"
-pip install --no-deps "mediapipe>=1.4"
+pip install --no-deps "mediapipe>=1.4,<2"
 ```
 
 MediaPipe sends Google metrics about its performance and use, not the images: see
