@@ -297,6 +297,13 @@ packet's arrival minus the module's `receive_latency`. `report_every_s`
 logs the rates, frame ages and conversion time. In sim it renders the
 `head_cam` camera.
 
+When the robot process runs on the dog itself, `decoder: hardware`
+(`d1_camera_decoder` in the deployment) decodes `rtsp` on its RK3588 through
+GStreamer's `mppvideodec`. On the dog, reading its camera 10 times a second
+took 15% of a core instead of 45%, with frames about 20 ms older.
+Without GStreamer, `mppvideodec` or its Python bindings (`python3-gi`), or if
+it fails, the camera logs why and decodes in software, the default.
+
 The camera runs as a process of its own, the default for a camera, so
 decoding 1080p stays off the base's 50 Hz bridge.
 
@@ -470,6 +477,7 @@ The seeded configs read these deployment keys, each with a default:
 | `d1_transport` | `udp_read_only` | `base.yaml` |
 | `d1_camera` | `fake` | `head_camera.yaml`: `rtsp`, `webcam:<index>` or `fake` |
 | `head_camera_enabled` | `true` | `head_camera.yaml` |
+| `d1_camera_decoder` | `software` | `head_camera.yaml`: `hardware` when the robot process runs on the dog |
 | `d1_camera_latency` | `0.0` | `head_camera.yaml`: s from the picture to its packet's arrival |
 | `d1_camera_report_every_s` | `0` (off) | `head_camera.yaml` |
 | `hand_sign_crop` | `[0.325, 0.0, 0.35, 0.62]` | `D1HandSignSkill`: the part of the image it reads. Set `null`, the whole image, in a profile whose camera is not the dog's. A profile that extends it inherits the `null` |

@@ -10,6 +10,10 @@ The camera's ``port`` says where the frames come from:
   camera (the hand signs) with the robot in sim or the fake.
 - ``fake``: black frames.
 
+``decoder: hardware`` decodes ``rtsp`` on the RK3588's own decoder, for a robot
+process that runs on the dog. Where that is missing or fails, the camera logs
+why and decodes in software, the default.
+
 One thread per camera opens the source, decodes every frame (H.264 frames
 depend on the ones before) as its packet arrives, and keeps only the newest;
 a read converts that one, shrunk to the configured size in the same pass. A
@@ -31,7 +35,7 @@ import logging
 import math
 import threading
 import time
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
 import numpy as np
 
@@ -42,6 +46,7 @@ from solarian.core.data import Data, ImageData
 from solarian.core.module import Module
 
 from solarian_agibot_d1.common.camera import FIRST_FRAME_TIMEOUT_S, STALE_FRAME_S, LatestFrame, rotate
+from solarian_agibot_d1.hardware_decoder import DecoderUnavailable, HardwareDecoder
 from solarian_agibot_d1.transport import robot_host
 
 logger = logging.getLogger(__name__)
@@ -72,6 +77,9 @@ class D1CameraSensorConfig(CameraConfig):
     #: The dog's RTSP port and path (mediamtx at 8554, path ``test``).
     rtsp_port: int = 8554
     rtsp_path: str = "test"
+    #: What decodes the ``rtsp`` stream: ``software`` (PyAV), or ``hardware``,
+    #: the RK3588's, when the robot process runs on the dog.
+    decoder: Literal["software", "hardware"] = "software"
     #: s without a new frame before reads turn black.
     stale_s: float = STALE_FRAME_S
     #: s between log lines of the camera's rates and frame ages, for measuring
@@ -127,6 +135,15 @@ class D1CameraBus(CameraBus):
         #: that never sends one would otherwise hold every read that long.
         self._first_read = True
         self._rates = _Rates()
+        #: Off for good once the hardware decoder was missing or failed: the
+        #: palm's stop needs pictures more than the CPU it saves.
+        self._hardware = source == "rtsp" and self.cfg.decoder == "hardware"
+
+    @property
+    def _decoded_size(self) -> tuple[int, int]:
+        """(width, height) a frame is shrunk to: before the rotation, so the rotated one is the configured size."""
+        cfg = self.cfg
+        return (cfg.height, cfg.width) if cfg.rotation in (90, -90) else (cfg.width, cfg.height)
 
     @property
     def label(self) -> str:
@@ -191,6 +208,8 @@ class D1CameraBus(CameraBus):
         options = RTSP_OPTIONS if url.startswith("rtsp://") else {}
         with av.open(url, options=options, timeout=(OPEN_TIMEOUT_S, READ_TIMEOUT_S)) as container:
             stream = container.streams.video[0]
+            if self._hardware and self._decode_in_hardware(container, stream, stop):
+                return
             low_delay(stream)
             last_frame_at = time.monotonic()
             for packet in container.demux(stream):
@@ -208,6 +227,52 @@ class D1CameraBus(CameraBus):
                 if arrived - last_frame_at > NO_FRAME_S:
                     raise ConnectionError(f"packets but no frame for {NO_FRAME_S:g} s")
         raise ConnectionError("the stream ended")
+
+    def _decode_in_hardware(self, container, stream, stop: threading.Event) -> bool:
+        """Feeds ``stream`` to the hardware decoder until ``stop``; False when there is none to use.
+
+        Raises like the software path, to open the source again; when the
+        decoder is what failed, that next session decodes in software.
+        """
+        last_frame_at = time.monotonic()
+
+        def on_frame(frame: np.ndarray, arrived: float) -> None:
+            nonlocal last_frame_at
+            self._rates.decoded += 1
+            self.latest.push(frame, at=arrived)
+            last_frame_at = time.monotonic()
+
+        try:
+            decoder = HardwareDecoder(*self._decoded_size, stream.codec_context.extradata, on_frame)
+        except Exception as error:  # noqa: BLE001 - whatever it is, software still decodes
+            self._hardware = False
+            expected = isinstance(error, DecoderUnavailable)
+            logger.warning(f"{self.label}: no hardware decoder, decoding in software: {error}", exc_info=not expected)
+            return False
+        logger.info(f"{self.label}: decoding in hardware (mppvideodec)")
+        try:
+            for packet in container.demux(stream):
+                arrived = time.monotonic()
+                if packet.size:
+                    self._rates.received += 1
+                    try:
+                        decoder.push(bytes(packet), packet.is_keyframe, arrived)
+                    except Exception as error:  # noqa: BLE001 - as above
+                        self._give_up_hardware(str(error))
+                        raise
+                if stop.is_set():
+                    return True
+                if arrived - last_frame_at > NO_FRAME_S:
+                    if decoder.started:
+                        self._give_up_hardware(f"packets but no frame for {NO_FRAME_S:g} s")
+                    raise ConnectionError(f"packets but no frame for {NO_FRAME_S:g} s")
+        finally:
+            decoder.close()
+        raise ConnectionError("the stream ended")
+
+    def _give_up_hardware(self, why: str) -> None:
+        self._hardware = False
+        logger.warning(f"{self.label}: the hardware decoder failed, decoding in software from now on: {why}")
 
     def _read_webcam(self, index: int, stop: threading.Event) -> None:
         import cv2
@@ -233,8 +298,7 @@ class D1CameraBus(CameraBus):
             raise ValueError(f"D1CameraBus only supports ImageData, got {data_type}")
         name = next(iter(self.components))
         cfg = self.cfg
-        # Shrunk before the rotation, so the rotated frame is the configured size.
-        wide, tall = (cfg.height, cfg.width) if cfg.rotation in (90, -90) else (cfg.width, cfg.height)
+        wide, tall = self._decoded_size
         frame, age = None, 0.0
         if self.source != "fake":
             try:

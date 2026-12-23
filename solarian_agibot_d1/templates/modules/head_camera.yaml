@@ -28,6 +28,9 @@ sensors:
     color_mode: rgb
     rtsp_port: 8554
     rtsp_path: test
+    # `hardware` only when the robot process runs on the dog: its RK3588
+    # decodes, at a fraction of the CPU. It falls back to `software`.
+    decoder: ${oc.select:deployment.d1_camera_decoder,software}
     stale_s: 1.0
     report_every_s: ${oc.select:deployment.d1_camera_report_every_s,0}
     sim:

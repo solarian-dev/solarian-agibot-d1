@@ -23,11 +23,11 @@ from solarian_agibot_d1.transport import HOST_ENV
 RED = (0, 0, 255)
 
 
-def camera_bus(port="rtsp", rotation=0, width=320, height=180, stale_s=1.0, report_every_s=0.0):
+def camera_bus(port="rtsp", rotation=0, width=320, height=180, stale_s=1.0, report_every_s=0.0, decoder="software"):
     cfg = types.SimpleNamespace(
         rotation=rotation, width=width, height=height, color_mode="bgr", archive_width=None, archive_height=None,
         resize_width=None, resize_height=None, rtsp_port=8554, rtsp_path="test", stale_s=stale_s,
-        report_every_s=report_every_s,
+        report_every_s=report_every_s, decoder=decoder,
     )
     return D1CameraBus(port, {"camera": types.SimpleNamespace(cfg=cfg)})
 
@@ -303,3 +303,115 @@ def test_the_module_is_a_process_of_its_own_and_its_config_has_the_rtsp_fields()
     assert D1CameraModule.kind == "camera"
     assert D1CameraSensorConfig.model_fields["rtsp_port"].default == 8554
     assert D1CameraSensorConfig.model_fields["rtsp_path"].default == "test"
+
+
+# ---- the hardware decoder ------------------------------------------------------
+class FakeHardware:
+    """Stands in for HardwareDecoder: a green picture per packet, unless told to fail."""
+
+    made: list = []
+    fails = silent = False
+
+    def __init__(self, width, height, extradata, on_frame):
+        self.size, self.on_frame, self.started, self.closed = (width, height), on_frame, False, False
+        self.made.append(self)
+
+    def push(self, unit, keyframe, arrived):
+        self.started = self.started or keyframe
+        if self.fails:
+            raise RuntimeError("mppvideodec failed: broken")
+        if not self.silent:
+            width, height = self.size
+            self.on_frame(np.full((height, width, 3), (0, 255, 0), np.uint8), arrived)
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def hardware(monkeypatch):
+    fake = type("Fake", (FakeHardware,), {"made": []})
+    monkeypatch.setattr(camera, "HardwareDecoder", fake)
+    monkeypatch.setattr(camera, "REOPEN_FIRST_S", 0.05)
+    return fake
+
+
+def is_green(frame):
+    return tuple(frame[0, 0]) == (0, 255, 0)
+
+
+def test_the_hardware_decodes_only_when_asked(monkeypatch, stream, hardware):
+    assert D1CameraSensorConfig.model_fields["decoder"].default == "software"
+    bus = from_file(monkeypatch, camera_bus(), stream)
+    bus.connect()
+    try:
+        wait_for(lambda: bus.latest.pushed > 0)
+    finally:
+        bus.disconnect()
+    assert not hardware.made
+    assert not camera_bus("webcam:0", decoder="hardware")._hardware
+
+
+@pytest.mark.parametrize("rotation,asked", [(0, (320, 180)), (90, (180, 320))])
+def test_hardware_frames_come_shrunk_and_are_read_like_any_other(monkeypatch, stream, hardware, rotation, asked):
+    bus = from_file(monkeypatch, camera_bus(decoder="hardware", rotation=rotation), stream)
+    bus.connect()
+    try:
+        wait_for(lambda: bus.latest.pushed > 0)
+        frame = bus.read(ImageData, ["camera"])["camera"]
+        assert frame.shape == (180, 320, 3) and is_green(frame)
+        assert 0 <= bus.measured_capture_age < 1.0
+    finally:
+        bus.disconnect()
+    assert hardware.made[0].size == asked and all(decoder.closed for decoder in hardware.made)
+
+
+def test_without_hardware_the_same_session_decodes_in_software(monkeypatch, stream, caplog):
+    def missing(*args):
+        raise camera.DecoderUnavailable("GStreamer has no mppvideodec")
+
+    monkeypatch.setattr(camera, "HardwareDecoder", missing)
+    bus = from_file(monkeypatch, camera_bus(decoder="hardware"), stream)
+    with caplog.at_level(logging.WARNING, logger=camera.__name__), pytest.raises(ConnectionError, match="ended"):
+        bus._decode_stream(stream, threading.Event())
+    assert bus.latest.pushed == 15 and not bus._hardware
+    assert "decoding in software: GStreamer has no mppvideodec" in caplog.text
+
+
+@pytest.mark.parametrize("fault", ["fails", "silent"])
+def test_hardware_that_fails_or_gives_no_frame_leaves_the_next_session_to_software(
+    monkeypatch, stream, hardware, fault, caplog
+):
+    setattr(hardware, fault, True)
+    monkeypatch.setattr(camera, "NO_FRAME_S", 0.0)
+    bus = from_file(monkeypatch, camera_bus(decoder="hardware"), stream)
+    with caplog.at_level(logging.WARNING, logger=camera.__name__), pytest.raises((RuntimeError, ConnectionError)):
+        bus._decode_stream(stream, threading.Event())
+    assert hardware.made[0].closed and not bus._hardware and "in software from now on" in caplog.text
+    monkeypatch.setattr(camera, "NO_FRAME_S", 2.0)
+    with pytest.raises(ConnectionError, match="ended"):
+        bus._decode_stream(stream, threading.Event())
+    assert bus.latest.pushed == 15 and len(hardware.made) == 1
+
+
+def test_a_dropped_stream_keeps_the_hardware(monkeypatch, stream, hardware):
+    bus = from_file(monkeypatch, camera_bus(decoder="hardware"), stream)
+    for _ in range(2):
+        with pytest.raises(ConnectionError, match="ended"):
+            bus._decode_stream(stream, threading.Event())
+    assert bus._hardware and len(hardware.made) == 2
+
+
+def test_a_keyframe_is_told_to_carry_its_parameter_sets_or_not():
+    from solarian_agibot_d1.hardware_decoder import has_sps
+
+    slice_only = b"\x00\x00\x00\x01\x65\x88\x84"
+    assert not has_sps(slice_only) and not has_sps(b"") and not has_sps(b"\x00\x00\x01")
+    assert has_sps(b"\x00\x00\x00\x01\x67\x64\x00\x28" + slice_only)
+
+
+def test_a_stream_that_is_not_annex_b_has_no_hardware_decoder():
+    from solarian_agibot_d1.hardware_decoder import DecoderUnavailable, HardwareDecoder
+
+    with pytest.raises(DecoderUnavailable, match="Annex-B"):
+        HardwareDecoder(320, 180, b"\x01\x64\x00\x28", lambda frame, arrived: None)
