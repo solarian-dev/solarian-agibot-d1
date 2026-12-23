@@ -325,12 +325,12 @@ reads:
 - **At 1 m, do not count on the palm: use the remote.** The standing dog's camera is low: a palm at
   face height or raised was not read there, only one at waist height. At 2 m all
   three were.
-- **Only the top middle of the image is read**, 35% of its width and 42% of
-  its height (`crop: [0.325, 0.0, 0.35, 0.42]`). Stand in front of the dog and hold the palm
+- **Only the top middle of the image is read**, 35% of its width and 62% of
+  its height (`crop: [0.325, 0.0, 0.35, 0.62]`). Stand in front of the dog and hold the palm
   upright, in front of your body. On recordings of one person at 1 m and 2 m, with
   the dog standing and lying down, a palm with the fingers up, straight or tilted
   about 30 degrees, was recognized as the stop sign with either hand. With the arm stretched out to a
-  side, or the palm held sideways, it is not. This crop has not been tried live. Other people and distances have
+  side, or the palm held sideways, it is not. Live, this crop has been tried at 2 m only. Other people and distances have
   not been tried.
 - **The other signs are not validated on the dog.** With the default `min_area`
   they do not work even at 1 m: a thumb covered about 0.3% of the image there, and
@@ -472,7 +472,7 @@ The seeded configs read these deployment keys, each with a default:
 | `head_camera_enabled` | `true` | `head_camera.yaml` |
 | `d1_camera_latency` | `0.0` | `head_camera.yaml`: s from the picture to its packet's arrival |
 | `d1_camera_report_every_s` | `0` (off) | `head_camera.yaml` |
-| `hand_sign_crop` | `[0.325, 0.0, 0.35, 0.42]` | `D1HandSignSkill`: the part of the image it reads. Set `null`, the whole image, in a profile whose camera is not the dog's. A profile that extends it inherits the `null` |
+| `hand_sign_crop` | `[0.325, 0.0, 0.35, 0.62]` | `D1HandSignSkill`: the part of the image it reads. Set `null`, the whole image, in a profile whose camera is not the dog's. A profile that extends it inherits the `null` |
 | `hand_sign_execution_place` | `robot` | `D1HandSignSkill`, from solarian-hand-signs' `hand_sign.yaml`: `server` recognizes the signs on the relay. Not tried with the dog |
 | `hand_sign_webcam` | `null` | `D1HandSignSkill`, from solarian-hand-signs' `hand_sign.yaml` |
 
@@ -482,7 +482,7 @@ For example, `conf/deployment/d1.yaml`:
 extends: localhost
 d1_transport: udp_read_only   # udp to walk, fake for no robot
 d1_camera: fake               # rtsp for the dog's camera
-hand_sign_crop: [0.325, 0.0, 0.35, 0.42]   # the dog's camera, even if localhost sets null for a webcam
+hand_sign_crop: [0.325, 0.0, 0.35, 0.62]   # the dog's camera, even if localhost sets null for a webcam
 ```
 
 The base and signs modules run as threads of the robot process, their

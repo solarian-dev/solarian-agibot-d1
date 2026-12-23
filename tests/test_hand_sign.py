@@ -52,7 +52,7 @@ def test_the_default_mapping():
 
 def test_it_reads_the_top_middle_of_the_dogs_image_unless_the_deployment_or_the_project_says_otherwise(
         project, tmp_path, monkeypatch):
-    assert list(D1HandSignSkill.load_config()["crop"]) == [0.325, 0.0, 0.35, 0.42]
+    assert list(D1HandSignSkill.load_config()["crop"]) == [0.325, 0.0, 0.35, 0.62]
     (tmp_path / "conf" / "deployment").mkdir()
     (tmp_path / "conf" / "deployment" / "desk.yaml").write_text("hand_sign_crop: null\n")
     monkeypatch.setenv("SOLARIAN_DEPLOYMENT", "desk")

@@ -17,13 +17,15 @@ commands:
     Thumb_Left:     {skill: walk, params: {turn_deg: 45}}
     Thumb_Right:    {skill: walk, params: {turn_deg: -45}}
 
-# Only the top middle of the image is read, 35% of its width and 42% of its
-# height: with 50% of the width MediaPipe did not find one palm shown at 2 m,
-# and from 48% of the height the other hand, hanging, came into view there and
-# blocked the commands, which take a single hand. Upright palms, and most leaning ones, were
-# read in it at 1 m and 2 m, with either hand (one person). A palm outside it,
+# Only the top middle of the image is read, 35% of its width and 62% of its
+# height: MediaPipe did not find one palm shown at 2 m with 50% of the width,
+# nor with 42% of the height, although the hand was well inside. Upright palms,
+# and most leaning ones, were read in it at 1 m and 2 m, with either hand (one
+# person). From 48% of the height the other hand, hanging, is in view at 2 m,
+# and a command takes a single hand: choose the height again before lowering
+# min_area to let the commands in. A palm outside it,
 # or outside the camera's view, does not stop: standing level, at 1 m, that
 # includes one at face height or above. A deployment whose camera is not
 # the dog's sets hand_sign_crop: null, for the whole image; one that extends it
 # inherits that null.
-crop: ${oc.select:deployment.hand_sign_crop,[0.325, 0.0, 0.35, 0.42]}
+crop: ${oc.select:deployment.hand_sign_crop,[0.325, 0.0, 0.35, 0.62]}
