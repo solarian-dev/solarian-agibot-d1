@@ -1,7 +1,7 @@
 """The D1's L1 protocol: JSON over UDP to ``dog_task`` on port 8081.
 
 This module is the allow-list. It can build exactly three messages,
-``heartbeat``, ``cmd`` (with a code from :data:`ALLOWED_CMDS`) and ``remote``
+``heartbeat``, ``cmd`` (normal list or an explicit operator command) and ``remote``
 (the virtual joystick, its buttons always zero), and :func:`encode` refuses
 anything else, so no other type ``dog_task`` accepts (``recovery``,
 ``process_control``, the calibrations, ``speed_set_*``, which rewrite the
@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import math
-from enum import IntEnum
+from enum import Enum, IntEnum
 from typing import Any
 
 #: The robot's ``dog_task`` port; the robot sends state to the client's :data:`LOCAL_PORT`.
@@ -53,8 +53,33 @@ LATERAL, FORWARD, YAW, PITCH = 0, 1, 2, 3
 AXIS_SIGN = -1.0
 
 
+class OperatorCommand(Enum):
+    """L1 CmdCode names, separate from generic integer commands and app_cmd.
+
+    https://github.com/zsibot/genisom_L1_sdk/blob/main/include/zsibot_sdk/zsibot_define.h
+    GREET does not document a second, independent paw action. CRAWL_FORWARD
+    can move immediately. Never treat it as a stationary height adjustment.
+    """
+
+    STAY = 0x9A
+    MOVE = 0x8A
+    SLOW = 0xAE
+    MODERATE = 0xAF
+    FAST = 0xB0
+    JUMP = 0x01
+    FORWARD_JUMP = 0x02
+    BACKFLIP = 0x03
+    GREET = 0x04
+    BIPED = 0x05
+    CRAWL_FORWARD = 0x09
+
+
+LEVELS = {OperatorCommand.SLOW: "low", OperatorCommand.MODERATE: "mid", OperatorCommand.FAST: "high"}
+MODES = {OperatorCommand.STAY: "stay", OperatorCommand.MOVE: "rl"}
+
+
 class Cmd(IntEnum):
-    """The action codes the client may send. Every other code is refused.
+    """Ordinary commands. Additional named operations require OperatorCommand.
 
     Left out on purpose: the emergency stop (``0x5A``; it can leave the legs
     damping, so the robot may fold), tricks and the LAB mode they need, the
@@ -112,8 +137,8 @@ def remote(forward: float, lateral: float, yaw: float) -> dict[str, Any]:
     return {"type": "remote", "role": ROLE, "joystick": axes, "button": [0.0] * BUTTON_COUNT}
 
 
-def check_outbound(message: Any) -> None:
-    """Raise :class:`ProtocolError` unless ``message`` is one :func:`heartbeat`, :func:`cmd` or :func:`remote` could build."""
+def check_outbound(message: Any, *, operator: OperatorCommand | None = None) -> None:
+    """Require a normal packet or an exact match to the supplied operator command."""
     if not isinstance(message, dict):
         raise ProtocolError(f"D1: a message is a JSON object, got {type(message).__name__}")
     kind = message.get("type")
@@ -123,6 +148,11 @@ def check_outbound(message: Any) -> None:
         raise ProtocolError(f"D1: a {kind} message has exactly {sorted(_KEYS[kind])}, got {sorted(message)}")
     if message["role"] != ROLE:
         raise ProtocolError(f"D1: the client's role is {ROLE!r}, got {message['role']!r}")
+    if operator is not None:
+        if (not isinstance(operator, OperatorCommand) or kind != "cmd"
+                or type(message["cmd"]) is not int or message["cmd"] != operator.value):
+            raise ProtocolError("D1: unexpected operator command")
+        return
     if kind == "cmd":
         code = message["cmd"]
         if isinstance(code, bool) or not isinstance(code, int) or code not in ALLOWED_CMDS:
@@ -142,9 +172,9 @@ def check_outbound(message: Any) -> None:
             raise ProtocolError(f"D1: the client sends {BUTTON_COUNT} buttons, all zero")
 
 
-def encode(message: dict[str, Any]) -> bytes:
+def encode(message: dict[str, Any], *, operator: OperatorCommand | None = None) -> bytes:
     """The datagram for ``message``, after :func:`check_outbound`."""
-    check_outbound(message)
+    check_outbound(message, operator=operator)
     return json.dumps(message, separators=(",", ":"), allow_nan=False).encode()
 
 

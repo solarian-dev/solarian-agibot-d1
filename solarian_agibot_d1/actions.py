@@ -16,3 +16,5 @@ class D1Action(ActionType):
     #: Zero immediately and inhibit further motion until the controller
     #: acknowledges the same request after preempting the moving skill.
     VOICE_BRAKE = 169
+    #: One named operator command in an explicitly enabled deployment.
+    OPERATOR = 182

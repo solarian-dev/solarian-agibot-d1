@@ -25,7 +25,7 @@ from solarian_agibot_d1.actuator import D1BaseAxis
 from solarian_agibot_d1.bus import D1Bus, height_percent
 from solarian_agibot_d1.events import D1Event
 from solarian_agibot_d1.common.operator import OperatorEvents
-from solarian_agibot_d1.protocol import Cmd
+from solarian_agibot_d1.protocol import Cmd, LEVELS, MODES, OperatorCommand, sdk_has_control
 
 logger = logging.getLogger("module")
 
@@ -91,6 +91,10 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         #: ASSUMPTION, not yet seen on the robot: that 0x7A takes the real dog out of lock.
         self.locked = False
         self._sim_disarmed = False
+        self.operator_actions: frozenset[str] = frozenset()
+        self._operator_pending = None
+        self._operator_sim_mode = "rl"
+        self._operator_sim_level = "low"
         self._brake_token: str | None = None
         self._brake_until = 0.0
         self._pending: tuple[str, str, float] | None = None
@@ -249,6 +253,8 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
             self._refuse_walk("the dog is locked; it does not walk until it is sent a stand up")
         super().control_step()
         self._check_result(bridge)
+        if self._operator_pending:
+            self._check_operator(bridge)
 
     def _refuse_walk(self, why: str) -> None:
         """Stream zeros, and say why at most every NOT_STANDING_LOG_S while a walk is asked."""
@@ -270,6 +276,74 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
 
     def _sim_standing(self) -> bool:
         return self.sim_height >= STANDING and self.sim_height_target >= STANDING
+
+    @action_handler(D1Action.OPERATOR)
+    def _operator(self, action: ModuleAction, t_now: float) -> bool:
+        name = action.params.get("command")
+        token = action.params.get("request_id")
+        deadline = action.params.get("_operator_until")
+        now = time.monotonic()
+        if not isinstance(name, str) or not isinstance(token, str) or not token:
+            return True
+        command = OperatorCommand.__members__.get(name)
+        why = None
+        if not command or name not in self.operator_actions:
+            why = "disabled"
+        elif type(deadline) is not float or not 0 < deadline - now <= .30:
+            why = "expired"
+        elif self._braking() or self.locked or self._sim_disarmed or self._operator_pending or self._pending:
+            why = "inhibited"
+        elif np.any(self.target_twist) or np.any(self.twist):
+            why = "moving"
+        elif (bridge := self.bridge()) is not None:
+            why = bridge.operator_command(command, deadline)
+            if why is None:
+                self._operator_pending = command, token, time.monotonic()
+                return True
+        elif not self._sim_standing() or (self._operator_sim_mode == "stay") != (command is OperatorCommand.MOVE):
+            why = "wrong posture"
+        elif command is OperatorCommand.CRAWL_FORWARD and self._operator_sim_level != "mid":
+            why = "requires Moderate"
+        else:
+            self._operator_sim_mode = MODES.get(command, self._operator_sim_mode)
+            self._operator_sim_level = LEVELS.get(command, self._operator_sim_level)
+        self.emit(D1Event.BASE_RESULT, command=name, request_id=token, ok=why is None, why=why or "simulated")
+        return True
+
+    def _check_operator(self, bridge):
+        command, token, issued = self._operator_pending
+        now = time.monotonic()
+        report = bridge.transport.latest("feedback")
+        ok = False
+        if not bridge.can_command or self._braking():
+            why = "interrupted"
+        elif now - issued > 3.:
+            why = "unconfirmed"
+        elif not report or report[1] <= issued or not 0 <= now - report[1] < .5:
+            return
+        elif not sdk_has_control(report[0]):
+            why = "lost control"
+        else:
+            feedback = report[0]
+            if command in LEVELS:
+                level = bridge.transport.latest("speed_set")
+                ok = bool(level and issued < level[1] <= now and level[0].get("level") == LEVELS[command])
+            elif command in MODES:
+                ok = feedback.get("control_mode") == MODES[command]
+            elif command is OperatorCommand.CRAWL_FORWARD and feedback.get("control_mode") == "stand_down":
+                ok = True  # Lowered stance only, not proof of travel.
+            else:
+                # The transition proves activity, not the identity or completion of a trick.
+                if feedback.get("motion_mode") != "running":
+                    return
+                self._operator_pending = None
+                self.emit(D1Event.BASE_RESULT, command=command.name, request_id=token, ok=False, why="activity only")
+                return
+            if not ok:
+                return
+            why = "observed"
+        self._operator_pending = None
+        self.emit(D1Event.BASE_RESULT, command=command.name, request_id=token, ok=ok, why=why)
 
     def _posture(self, code: Cmd, request_id: str | None = None) -> bool:
         self._stop_ramp()

@@ -16,7 +16,7 @@ the Ultra: the README, the PyPI description and `agent/AGENTS.md` say so.
 ## Safety invariants (the tests enforce them; keep them)
 
 - `protocol.py` is the allow-list: only `heartbeat`, `cmd` with a code in
-  `ALLOWED_CMDS`, and `remote` with pitch 0 and every button 0. Never add
+  `ALLOWED_CMDS` or an exact typed `OperatorCommand`, and `remote` with pitch 0 and every button 0. Never add
   `recovery`, `process_control`, calibrations, `speed_set_*`,
   `wifi_hotspot_rename`, `target_id`, `uwb_*`, `debug_speed`, `dev_rename`
   or `save_motor_log`, nor the emergency stop, tricks, LAB or speed levels,
@@ -36,7 +36,10 @@ the Ultra: the README, the PyPI description and `agent/AGENTS.md` say so.
   still (and standing, to lock): a maintainers' decision, unlike the A3,
   where only a person changes the robot's mode. The base does not walk a
   locked dog until a stand up or lie down is sent.
-  Tricks, jumps, the emergency stop and speed levels stay out.
+  Generic integer commands still exclude tricks, jumps and levels. The
+  experimental OperatorCommand path requires separate project opt-in, a
+  named request and a deadline from Robot. LAB toggles and the emergency
+  stop remain excluded. No operator action is validated on hardware yet.
 - The transport's watchdog sends zeros for 1 s after a joystick is not
   refreshed for 0.3 s. Nothing safety-relevant is sent once: UDP loses datagrams.
 - Tests talk only to loopback; `tests/conftest.py` fails any other

@@ -530,7 +530,7 @@ violation.
   `heartbeat`, `cmd` with an allow-listed code (sit down, stand up, the move
   and balance modes, lock, and the two control hand-overs), and `remote`
   with every button zero (`solarian_agibot_d1.protocol`). The
-  emergency stop, tricks, jumps and speed levels are not on it. The client
+  emergency stop, LAB switching, tricks, jumps and speed levels are not on the generic list. The client
   sends to no port but the dog's 8081. The `rtsp` camera source is a second
   contact: it opens a TCP session to the dog's RTSP port (8554 by default),
   so a deployment turns it on only when that is allowed.
@@ -601,3 +601,24 @@ solarian-agibot-a3's bridge, bus, actuator, operator and camera plumbing, so
 that this plugin depends only on the released solarian-agibot; a fix to one
 copy may apply to the others. `common/__init__.py` lists where this copy
 differs from the A3's.
+
+
+### Discrete operator commands
+
+The base defaults to an empty `operator_actions` set. Only a dedicated
+project profile can opt in. It must check live operator authority and vision,
+restrict the allowed names on Robot, disable walking, and attach a short
+Robot-local deadline to each `D1Action.OPERATOR`. A discrete action consumes
+one request. Never retry a missing reply automatically.
+
+The [L1 command definitions](https://github.com/zsibot/genisom_L1_sdk/blob/main/include/zsibot_sdk/zsibot_define.h)
+distinguish the balance and move modes, three speed levels, GREET, two-leg
+stand, jumps, backflip and forward crawl. The bridge checks live SDK control
+and stillness even for level commands. Tricks need confirmed LAB readiness.
+The plugin cannot enable LAB. Forward crawl requires Moderate and may move
+immediately. GREET does not establish a separate paw action.
+
+Results distinguish observed feedback, activity without identification,
+simulation, refusal and timeout. There is no guarantee that a twist stop
+interrupts a discrete action. Test each action and its exit on the target
+firmware before normal use. The simulator checks dispatch, not body dynamics.

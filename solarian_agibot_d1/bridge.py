@@ -61,8 +61,7 @@ STANDING_HEIGHT_M, LYING_HEIGHT_M = 0.325, 0.09
 #: dog stands on its gait (seen under the remote). Lying (``init``),
 #: rising or crawling, it streams zeros.
 #: ASSUMPTION, not yet seen on the robot: that the dog reports ``rl`` standing under the SDK too.
-#: Locked (``0x9B``) it reported ``stay`` under the remote,
-#: so it does not walk locked either.
+#: Both ``stay`` (balance) and ``lock`` (fixed) inhibit walking.
 WALKING_MODES = frozenset({"rl"})
 
 #: s a twist lasts without a new one, and zeros keep streaming after it.
@@ -412,6 +411,49 @@ class D1Bridge(PeriodicBridge):
                 return False
         logger.info("D1: asked the robot for control; waiting for it to confirm")
         return True
+
+    def operator_command(self, command: protocol.OperatorCommand, deadline: float) -> str | None:
+        """One send, no retry. Speed codes in particular lack a firmware authority check."""
+        with self._cmd_lock:
+            with self._lock:
+                now = self.clock()
+                if not isinstance(command, protocol.OperatorCommand):
+                    return "unknown command"
+                if self.closing or self.transport.read_only or not hasattr(self.transport, "send_operator"):
+                    return "transport"
+                if (self.giving_back or self.taking_since is not None or self.watch.operator is not None
+                        or not self.can_command or not self.sdk_has_control or not self.link_ok
+                        or not 0 <= now - self._last_good_at < STATE_MAX_AGE_S):
+                    return "no control"
+                if not self.stationary or self._posture_pending is not None:
+                    return "moving"
+                report = self.transport.latest("feedback")
+                if not report or not 0 <= self.clock() - report[1] < STATE_MAX_AGE_S or not protocol.sdk_has_control(report[0]):
+                    return "feedback"
+                expected = "stay" if command is protocol.OperatorCommand.MOVE else "rl"
+                if protocol.text(report[0].get("control_mode")) != expected:
+                    return "requires " + expected
+                motion = protocol.text(report[0].get("motion_mode"))
+                if motion not in ("rest", "forbid"):
+                    return "busy or unknown"
+                if command not in protocol.LEVELS and command not in protocol.MODES and motion != "rest":
+                    return "LAB not ready"
+                if command in protocol.LEVELS or command is protocol.OperatorCommand.CRAWL_FORWARD:
+                    speed = self.transport.latest("speed_set")
+                    if (not speed or not 0 <= self.clock() - speed[1] < 2.
+                            or speed[0].get("level") not in ("low", "mid", "high")):
+                        return "speed unknown"
+                    if command is protocol.OperatorCommand.CRAWL_FORWARD and speed[0]["level"] != "mid":
+                        return "requires Moderate"
+                self.twist.cancel()
+                self.walk_since = None
+            if not 0 < deadline - self.clock() <= .30:
+                return "expired"
+            try:
+                self.transport.send_operator(command)
+            except OSError:
+                return "send failed"
+        return None
 
     def posture(self, code: int) -> str | None:
         """Stand up (``0x7A``), lie down (``0x6A``) or lock (``0x9B``); only with control and the dog still.

@@ -181,15 +181,21 @@ class UdpTransport(D1Transport):
         return self._sock.getsockname()
 
     # ---- sending ---------------------------------------------------------------
-    def _send(self, message: dict[str, Any]) -> None:
+    def _send(self, message: dict[str, Any], *, operator=None) -> None:
         """The only way out to the robot: the allow-list, then one address."""
         if self.read_only and message.get("type") != "heartbeat":
             raise ReadOnlyError(f"D1: the read-only transport sends heartbeats only, not {message.get('type')!r}")
-        datagram = protocol.encode(message)
+        datagram = protocol.encode(message, operator=operator)
         sock = self._sock
         if sock is None:
             raise ConnectionError("D1: the UDP transport is not open")
         sock.sendto(datagram, self.robot)
+
+    def send_operator(self, command: protocol.OperatorCommand) -> None:
+        if not isinstance(command, protocol.OperatorCommand):
+            raise protocol.ProtocolError("expected a named operator command")
+        with self._send_lock:
+            self._send({"type": "cmd", "role": protocol.ROLE, "cmd": command.value}, operator=command)
 
     def send_cmd(self, code: int) -> None:
         if self.read_only:
