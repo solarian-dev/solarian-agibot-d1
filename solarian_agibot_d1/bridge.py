@@ -47,6 +47,7 @@ from solarian_agibot_d1 import protocol
 from solarian_agibot_d1.common.bridge import BridgeRegistry, PeriodicBridge, TwistStream, integrate_odometry
 from solarian_agibot_d1.common.operator import OperatorWatch
 from solarian_agibot_d1.protocol import Cmd
+from solarian_agibot_d1.turbo import MAX_GAP_S, TurboMonitor
 from solarian_agibot_d1.transport import MOTION_WATCHDOG_S, D1Transport, make_transport
 
 logger = logging.getLogger(__name__)
@@ -146,6 +147,7 @@ class D1Bridge(PeriodicBridge):
     def __init__(self, transport: D1Transport):
         super().__init__()
         self.transport = transport
+        self._turbo = TurboMonitor()
         self._lock = threading.Lock()
         self._cmd_lock = threading.Lock()
         self.watch = OperatorWatch("D1", None)
@@ -315,7 +317,16 @@ class D1Bridge(PeriodicBridge):
                     self._zeros_until = self.clock() + STOP_STREAM_S
                     self.twist.cancel()
                     return
+                if forward or lateral or angular:
+                    self._turbo.reset()
                 self.twist.set(forward, lateral, angular, at=self.clock())
+
+    def turbo_status(self) -> str:
+        """Diagnostic only. Discrete commands recheck live feedback under both locks."""
+        with self._lock:
+            if self.closing or self.giving_back or not self.link_ok:
+                return "unknown"
+            return self._turbo.status(self.clock())
 
     def authority(self) -> tuple[str, float | None]:
         """Effective control and start of the current walking interval, sampled atomically."""
@@ -400,6 +411,7 @@ class D1Bridge(PeriodicBridge):
                     return True
                 self.took_control = True
                 self.taking_since = self.clock()
+                self._turbo.taking(self.taking_since)
             try:
                 self.transport.send_cmd(Cmd.SDK_CONTROL)
             except OSError as error:
@@ -433,11 +445,21 @@ class D1Bridge(PeriodicBridge):
                 expected = "stay" if command is protocol.OperatorCommand.MOVE else "rl"
                 if protocol.text(report[0].get("control_mode")) != expected:
                     return "requires " + expected
-                motion = protocol.text(report[0].get("motion_mode"))
-                if motion not in ("rest", "forbid"):
+                checked_at = self.clock()
+                if not 0 <= checked_at - self._last_good_at < MAX_GAP_S:
+                    self._turbo.reset()
+                    return "feedback"
+                turbo = self._turbo.check(report, checked_at)
+                if turbo == "off":
+                    if command not in protocol.LEVELS and command not in protocol.MODES:
+                        return "LAB not ready"
+                elif turbo == "sdk_idle":
+                    # Do not generalize the handoff observation to locomotion or stunts.
+                    if command not in protocol.LEVELS and command not in (
+                            protocol.OperatorCommand.STAY, protocol.OperatorCommand.GREET):
+                        return "requires LAB rest"
+                elif turbo != "sdk_rest":
                     return "busy or unknown"
-                if command not in protocol.LEVELS and command not in protocol.MODES and motion != "rest":
-                    return "LAB not ready"
                 if command in protocol.LEVELS or command is protocol.OperatorCommand.CRAWL_FORWARD:
                     speed = self.transport.latest("speed_set")
                     if (not speed or not 0 <= self.clock() - speed[1] < 2.
@@ -447,6 +469,8 @@ class D1Bridge(PeriodicBridge):
                         return "requires Moderate"
                 self.twist.cancel()
                 self.walk_since = None
+                if command not in protocol.LEVELS:
+                    self._turbo.reset()
             if not 0 < deadline - self.clock() <= .30:
                 return "expired"
             try:
@@ -491,6 +515,7 @@ class D1Bridge(PeriodicBridge):
                     self._zeros_until = self.clock() + STOP_STREAM_S
                 self.twist.cancel()
                 self.walk_since = None
+                self._turbo.reset()
                 self._posture_pending = code == Cmd.STAND_UP, self.clock()
             try:
                 self.transport.send_cmd(code)
@@ -651,6 +676,13 @@ class D1Bridge(PeriodicBridge):
                     self._zeros_until = now + STOP_STREAM_S
                 self.walk_since = None
             walk_since = self.walk_since
+            checked_at = self.clock()
+            if (self.link_ok and (self.remote_confirmed or can_command) and not self.giving_back
+                    and 0 <= checked_at - self._last_good_at < MAX_GAP_S
+                    and max(feedback_report[1], odom_report[1], state_report[1]) <= checked_at):
+                self._turbo.observe(feedback, feedback_report[1], self.stationary and self._posture_pending is None)
+            else:
+                self._turbo.reset()
             self.body_height = None if point is None else point[2]
             self._measured_pose = (
                 self._last_good_at, self.stationary, protocol.text(feedback.get("control_mode")), self.body_height

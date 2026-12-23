@@ -32,6 +32,12 @@ def test_only_typed_operator_packets(command):
             protocol.encode(dict(sent[0], cmd=code), operator=command)
 
 
+def settle(bridge, feedback):
+    now = time.monotonic()
+    for i in range(7):
+        bridge._turbo.observe(feedback, now - .61 + i * .1, True)
+
+
 def make_module():
     cfg = D1BaseModule.config_class(frequency=50., actuators={
         axis: {"id": i, "port": "fake:base"} for i, axis in enumerate(("x", "y", "yaw"))})
@@ -53,17 +59,18 @@ def test_operator_feedback_is_later_than_send_and_activity_never_claims_success(
     bridge, transport = make()
     take(bridge)
     sent = []
-    feedback = dict(function="sdk", control_mode="stay" if command is Op.MOVE else "rl", motion_mode="rest")
+    feedback = dict(function="sdk", control_mode="stay" if command is Op.MOVE else "rl", motion_mode="rest", motion_type="unknown")
     data = {"feedback": feedback, "speed_set": {"level": "mid"}}
     transport.send_operator = sent.append
     transport.latest = lambda kind: (data[kind], time.monotonic() - .001)
     base = make_module()
     base.bridge = lambda: bridge
+    settle(bridge, feedback)
     send(base, command)
     assert sent == [command] and not base.events
     base._check_operator(bridge)
     assert not base.events
-    feedback.update(control_mode=protocol.MODES.get(command, "rl"), motion_mode="running")
+    feedback.update(control_mode=protocol.MODES.get(command, "rl"), motion_mode="running", motion_type="greet")
     data["speed_set"]["level"] = protocol.LEVELS.get(command, "mid")
     time.sleep(.003)
     base._check_operator(bridge)
@@ -80,11 +87,12 @@ def test_refuses_uncertain_commands(fault):
     take(bridge)
     base = make_module()
     base.bridge = lambda: bridge
-    feedback = dict(function="sdk", control_mode="rl", motion_mode="rest")
+    feedback = dict(function="sdk", control_mode="rl", motion_mode="rest", motion_type="unknown")
     reports = {"feedback": feedback, "speed_set": {"level": "mid"}}
     sent = []
     transport.send_operator = sent.append
     transport.latest = lambda k: (reports[k], time.monotonic() - (.9 if fault == "stale" else .001))
+    settle(bridge, feedback)
     if fault == "disabled":
         base.operator_actions = frozenset()
     elif fault == "brake":
@@ -130,9 +138,10 @@ def test_lost_confirmation_does_not_retry_or_claim_success():
     base = make_module()
     base.bridge = lambda: bridge
     sent = []
-    feedback = dict(function="sdk", control_mode="rl", motion_mode="rest")
+    feedback = dict(function="sdk", control_mode="rl", motion_mode="rest", motion_type="unknown")
     transport.latest = lambda k: (feedback, time.monotonic() - .001)
     transport.send_operator = sent.append
+    settle(bridge, feedback)
     send(base, Op.GREET)
     send(base, Op.BACKFLIP)
     assert base.events[-1]["why"] == "inhibited"

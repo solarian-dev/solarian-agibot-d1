@@ -615,7 +615,17 @@ The [L1 command definitions](https://github.com/zsibot/genisom_L1_sdk/blob/main/
 distinguish the balance and move modes, three speed levels, GREET, two-leg
 stand, jumps, backflip and forward crawl. The bridge checks live SDK control
 and stillness even for level commands. Tricks need confirmed LAB readiness.
-The plugin cannot enable LAB. Forward crawl requires Moderate and may move
+The plugin cannot enable LAB. The bridge reads both motion fields. Under
+the SDK, `running` alone cannot confirm a trick or prove readiness. A
+candidate idle baseline requires explicit `motion_type=unknown`, a
+stationary transfer from `remote/rl/rest/unknown` through this bridge,
+and 0.5 s of stable `sdk/rl/running/unknown`. Gaps of 0.2 s or more discard
+the baseline. The SDK pair still needs verification on hardware. This path
+is limited to opted-in levels, Stay and GREET. The project must keep physical
+tricks disabled until the takeover signal has been verified. Any posture
+or trick request consumes the baseline. No trick is confirmed by this signal.
+
+Forward crawl requires Moderate and may move
 immediately. GREET does not establish a separate paw action.
 
 Results distinguish observed feedback, activity without identification,

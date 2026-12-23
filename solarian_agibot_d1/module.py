@@ -25,6 +25,7 @@ from solarian_agibot_d1.actuator import D1BaseAxis
 from solarian_agibot_d1.bus import D1Bus, height_percent
 from solarian_agibot_d1.events import D1Event
 from solarian_agibot_d1.common.operator import OperatorEvents
+from solarian_agibot_d1.turbo import activity
 from solarian_agibot_d1.protocol import Cmd, LEVELS, MODES, OperatorCommand, sdk_has_control
 
 logger = logging.getLogger("module")
@@ -334,7 +335,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
                 ok = True  # Lowered stance only, not proof of travel.
             else:
                 # The transition proves activity, not the identity or completion of a trick.
-                if feedback.get("motion_mode") != "running":
+                if not activity(feedback):
                     return
                 self._operator_pending = None
                 self.emit(D1Event.BASE_RESULT, command=command.name, request_id=token, ok=False, why="activity only")
