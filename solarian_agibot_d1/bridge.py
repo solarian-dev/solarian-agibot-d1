@@ -90,7 +90,7 @@ CLOSE_CONFIRM_S = 2.5
 POSTURE_CONFIRM_S = 7.0
 #: s ``odom_info`` and ``imu_info`` may age before the pose is held.
 ODOMETRY_MAX_AGE_S = 0.5
-#: Percent of battery under which Solarian hands the robot back.
+#: Percent of battery under which Solarian hands the robot back, unless :attr:`D1Bridge.battery_floor` says otherwise.
 #: ASSUMPTION: that ``dog_state.power`` is the battery in percent.
 BATTERY_FLOOR = 20.0
 #: m/s and rad/s under which the dog counts as still.
@@ -143,6 +143,8 @@ class D1Bridge(PeriodicBridge):
     #: Half the transport's watchdog: a stall this long is warned about
     #: before the watchdog stops the dog.
     gap_warn_s = MOTION_WATCHDOG_S / 2
+    #: Percent of battery to take and keep control. 0: whoever operates the dog watches its battery.
+    battery_floor: float = BATTERY_FLOOR
 
     def __init__(self, transport: D1Transport):
         super().__init__()
@@ -376,7 +378,7 @@ class D1Bridge(PeriodicBridge):
         False when it cannot be asked now: closing, read-only, the dog
         moving, the link down, a firmware not allowed, a low battery, control
         being given back, or control already held or asked for. An unknown
-        battery level counts as low.
+        battery level counts as low, unless :attr:`battery_floor` is 0.
         """
         with self._cmd_lock:
             with self._lock:
@@ -397,10 +399,10 @@ class D1Bridge(PeriodicBridge):
                     why = f"its firmware is not one of {sorted(ALLOWED_FIRMWARE)}"
                 elif not self.stationary:
                     why = "the robot takes control only standing still"
-                elif self.battery is None:
+                elif self.battery is None and self.battery_floor:
                     why = "its battery level is unknown"
-                elif self.battery < BATTERY_FLOOR:
-                    why = f"its battery is under {BATTERY_FLOOR:.0f} %"
+                elif self.battery is not None and self.battery < self.battery_floor:
+                    why = f"its battery is under {self.battery_floor:.0f} %"
                 if why is not None:
                     logger.warning("D1: not taking control: %s", why)
                     return False
@@ -584,7 +586,7 @@ class D1Bridge(PeriodicBridge):
             if self.taking_since is not None:
                 if (now - self.taking_since > TAKE_TIMEOUT_S or not self.link_ok or interval > STATE_MAX_AGE_S
                         or not (self.sdk_has_control or self.remote_confirmed)
-                        or (self.battery is not None and self.battery < BATTERY_FLOOR)):
+                        or (self.battery is not None and self.battery < self.battery_floor)):
                     self.taking_since = None
                     self._start_give_back()
                     logger.warning("D1: the robot did not confirm the SDK's control; handing it back to the remote")
@@ -599,7 +601,7 @@ class D1Bridge(PeriodicBridge):
                 elif feedback is not None and not self.sdk_has_control:
                     why = f"the robot reports control {protocol.text(feedback.get('function'))!r}"
                     by = "remote" if self.remote_confirmed else "unknown"
-                elif self.battery is not None and self.battery < BATTERY_FLOOR:
+                elif self.battery is not None and self.battery < self.battery_floor:
                     why, by = f"the battery is at {self.battery:.0f} %", "battery"
                 elif body is not None and np.any(np.abs(body) > MAX_TWIST + OVERSPEED):
                     why, by = f"the robot walks at {np.round(body, 2).tolist()}, faster than Solarian sends", "overspeed"
@@ -657,7 +659,7 @@ class D1Bridge(PeriodicBridge):
                 and self.link_ok and self.firmware_ok
             )
             self.can_command = can_command
-            if can_command and self.battery is None:
+            if can_command and self.battery is None and self.battery_floor:
                 self.warn("battery", "D1: the robot reports no usable battery level; a low battery will not stop it")
             if self.remote_confirmed and not self.giving_back:
                 self._posture_pending = None

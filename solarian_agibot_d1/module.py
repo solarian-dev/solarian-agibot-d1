@@ -12,7 +12,7 @@ import math
 import time
 
 import numpy as np
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from solarian.core.action import ActionType, ModuleAction, action_handler
 from solarian.core.data import PosData
 from solarian.core.execution import ExecutionMode
@@ -22,6 +22,7 @@ from solarian_agibot.base import AgibotBaseConfig, AgibotBaseModule
 
 from solarian_agibot_d1.actions import D1Action
 from solarian_agibot_d1.actuator import D1BaseAxis
+from solarian_agibot_d1.bridge import BATTERY_FLOOR
 from solarian_agibot_d1.bus import D1Bus, height_percent
 from solarian_agibot_d1.events import D1Event
 from solarian_agibot_d1.common.operator import OperatorEvents
@@ -43,6 +44,8 @@ POSTURE_NAMES = {Cmd.STAND_UP: "stand_up", Cmd.SIT_DOWN: "lie_down", Cmd.LOCK: "
 class D1BaseConfig(AgibotBaseConfig):
     #: s between the bridge's cycle-timing lines; 0 logs none.
     bridge_report_every_s: float = 10.0
+    #: Percent of battery to take and keep control; 0 leaves the battery to whoever operates the dog.
+    battery_floor_pct: float = Field(default=BATTERY_FLOOR, ge=0.0, le=100.0)
 
     @field_validator("bridge_report_every_s")
     @classmethod
@@ -107,6 +110,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         # The bridge exists once the bus has attached to it.
         if (bridge := self.bridge()) is not None:
             bridge.report_every_s = self.cfg.bridge_report_every_s
+            bridge.battery_floor = self.cfg.battery_floor_pct
 
     def _stop_ramp(self) -> None:
         """Stop at once, not at the acceleration limits: the robot is not walking on Solarian's twist."""

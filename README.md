@@ -447,6 +447,8 @@ What you need:
   one the dog goes two or three times faster than asked.
 - **Battery at 20% or more.** Under that, or with no battery reading, it does not
   take control; if it falls under 20% later, it gives control back.
+  `battery_floor_pct` in `conf/modules/base.yaml` changes that minimum, and 0 removes
+  it: whoever operates the dog then watches its battery.
 - **The remote with its app.** Tried with 2.4.9; L2+R2+A needs 2.4.5 or later.
 
 Run the robot process on a computer joined to the dog's Wi-Fi access point,

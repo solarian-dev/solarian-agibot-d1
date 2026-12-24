@@ -318,6 +318,19 @@ def test_a_low_battery_while_commanding_hands_the_robot_back():
     assert transport.dog.right == 1
 
 
+@pytest.mark.parametrize("power", [3.0, None])
+def test_without_a_battery_floor_the_operator_decides(power, caplog):
+    bridge, transport = make()
+    bridge.battery_floor = 0.0
+    reported = transport.dog.state_messages
+    transport.dog.state_messages = lambda: [
+        {**m, "power": power} if m["type"] == "dog_state" else m for m in reported()]
+    take(bridge)
+    step(bridge, 3)
+    assert bridge.can_command and bridge.operator is None
+    assert not given_back(transport) and "battery" not in caplog.text
+
+
 def test_an_implausible_battery_reading_is_ignored():
     assert bridge_module.battery_percent({"power": 56}) == 56.0
     assert bridge_module.battery_percent({"power": 3700}) is None
