@@ -128,6 +128,23 @@ def test_a_zero_twist_can_go_out_at_once():
         assert base._ramp(np.zeros(3), np.array([2., 0., 0.]), .02)[0] == pytest.approx(.01), "it still speeds up slowly"
 
 
+def test_walking_stops_at_once_also_while_it_goes_on_turning():
+    from types import SimpleNamespace
+
+    from solarian_agibot_d1.module import D1BaseModule
+
+    base = object.__new__(D1BaseModule)
+    walking, turning = np.array([1.4, .3, 0.]), np.array([0., 0., .5])
+    for at_once, left in ((False, 1.39), (True, 0.)):
+        base.cfg = SimpleNamespace(stop_at_once=at_once, max_linear_accel=.5, max_angular_accel=1.5)
+        twist = base._ramp(walking, turning, .02)
+        assert twist[0] == pytest.approx(left, abs=.001) and (twist[1] == 0.) == at_once
+        assert twist[2] == pytest.approx(.03), "the turn keeps its own ramp"
+    slower = base._ramp(walking, np.array([.7, 0., .5]), .02)
+    assert slower[0] > 1.38, "walking slower is still a ramp"
+    assert walking.tolist() == [1.4, .3, 0.]
+
+
 def turbo(bridge, transport):
     bridge._turbo.idle_verified = True
     step(bridge, .6)

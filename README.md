@@ -236,7 +236,8 @@ reports (1, 2 or 3 m/s forward) and sends each speed at that scale, so 0.3 m/s
 is 0.3 m/s at every level. While the level is unknown it assumes the fastest,
 and the dog walks slower than asked. Raising the config's limits is the way to
 walk faster. `stop_at_once: true` sends a zero twist at once, as letting go the
-remote's stick does, instead of ramping down. On the robot `height` only reports, from the
+remote's stick does, instead of ramping down. A twist that only turns also ends
+the walk at once, and the turn keeps its ramp. On the robot `height` only reports, from the
 odometry's z, and reads 0 while the odometry is stale. The dog walks only
 standing: in sim while `height` is under 100, on the robot unless its
 `feedback.control_mode` is `rl`, the base streams zeros and logs why.

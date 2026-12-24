@@ -49,6 +49,7 @@ class D1BaseConfig(AgibotBaseConfig):
     #: Whether walking faster than Solarian sends hands the dog back; false only brakes it while that lasts.
     overspeed_hands_back: bool = True
     #: A zero twist goes out at once, as when the remote's stick is let go, not down the acceleration limits.
+    #: So does the end of the walk when the dog is asked only to turn.
     #: For fast walks: at 0.5 m/s^2 a dog at 2 m/s would go on for 4 m.
     stop_at_once: bool = False
 
@@ -130,8 +131,11 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         self.twist = np.zeros(3)
 
     def _ramp(self, current: np.ndarray, target: np.ndarray, dt: float) -> np.ndarray:
-        if self.cfg.stop_at_once and not np.any(target):
-            return np.zeros(3)
+        if self.cfg.stop_at_once and not np.any(target[:2]):
+            # Also while it goes on turning: only the turn keeps its ramp then.
+            if not np.any(target):
+                return np.zeros(3)
+            current = np.array([0.0, 0.0, current[2]])
         return super()._ramp(current, target, dt)
 
     def _track(self, command: str, token: str | None) -> None:
