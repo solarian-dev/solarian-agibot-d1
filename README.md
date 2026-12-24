@@ -611,7 +611,7 @@ differs from the A3's.
 
 The base defaults to an empty `operator_actions` set. Only a dedicated
 project profile can opt in. It must check live operator authority and vision,
-restrict the allowed names on Robot, disable walking, and attach a short
+restrict the allowed names on Robot, and attach a short
 Robot-local deadline to each `D1Action.OPERATOR`. A discrete action consumes
 one request. Never retry a missing reply automatically.
 
@@ -625,9 +625,16 @@ candidate idle baseline requires explicit `motion_type=unknown`, a
 stationary transfer from `remote/rl/rest/unknown` through this bridge,
 and 0.5 s of stable `sdk/rl/running/unknown`. Gaps of 0.2 s or more discard
 the baseline. The SDK pair still needs verification on hardware. This path
-is limited to opted-in levels, Stay and GREET. The project must keep physical
-tricks disabled until the takeover signal has been verified. Any posture
+is limited to opted-in levels, Stay and GREET. Set `turbo_verified` on the
+base module only after a person has checked that signal on the robot with
+Turbo on: until then the bridge refuses the other tricks. Any posture
 or trick request consumes the baseline. No trick is confirmed by this signal.
+
+With `operator_drive` set on the base module, the dog can also be driven
+between these commands. In Stay a twist leans the body instead of walking:
+`vx` tilts it, nose down when positive, and `wz` turns it. The sign of the
+tilt still needs checking on hardware. The speed limit follows the reported
+level.
 
 Forward crawl requires Moderate and may move
 immediately. GREET does not establish a separate paw action.

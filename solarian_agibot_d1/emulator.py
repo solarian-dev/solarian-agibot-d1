@@ -37,7 +37,7 @@ import time
 from typing import Any
 
 from solarian_agibot_d1 import protocol
-from solarian_agibot_d1.protocol import Cmd
+from solarian_agibot_d1.protocol import LEVELS, Cmd, OperatorCommand
 
 # By its name, not __name__: run with -m, this module is __main__.
 logger = logging.getLogger("solarian_agibot_d1.emulator")
@@ -58,7 +58,16 @@ FAKE_VERSION = {"type": "version", "version": {"mc": "0.5.1-xg", "dog_task": "em
 #: (seen under the remote): ``init`` lying and damped, ``rl`` standing and ready to walk,
 #: ``stay`` locked. Postures not listed
 #: are reported by their own name.
-CONTROL_MODE = {"stand_down": "init", "stand_up": "rl", "lock": "stay"}
+CONTROL_MODE = {"stand_down": "init", "stand_up": "rl", "lock": "stay", "balance": "stay", "biped": "rl"}
+#: Speed at each level over the one at ``low``, and how each trick is named while it lasts.
+LEVEL_FACTOR = {"low": 1.0, "mid": 2.0, "high": 3.0}
+#: ASSUMPTION: the names, from the vendor's SDK; the robot's own were not recorded.
+TRICK_TYPES = {OperatorCommand.JUMP: "jump", OperatorCommand.FORWARD_JUMP: "forward_jump",
+               OperatorCommand.BACKFLIP: "back_flip", OperatorCommand.GREET: "greet",
+               OperatorCommand.BIPED: "two_leg_stand"}
+TRICK_S = 2.0
+#: rad the body leans at a full axis, as recorded: yaw and pitch.
+FULL_LEAN = {"yaw": 0.42, "pitch": 0.26}
 #: The only address the emulator binds.
 LOOPBACK = "127.0.0.1"
 #: s between state messages of each type, as the robot sends them; the rest go every period_s.
@@ -76,7 +85,13 @@ class DogModel:
     #: m/s or rad/s under which the dog counts as standing still.
     still = 0.05
 
-    def __init__(self, posture: str = "stand_down", battery: float = 80.0):
+    def __init__(self, posture: str = "stand_down", battery: float = 80.0, *, operator: bool = False):
+        #: Take the operator's commands too, and say its level and what trick is under way.
+        self.operator = operator
+        self.level, self.turbo = "low", False
+        self._trick: tuple[str, float] | None = None
+        #: rad the body is turned over still feet in ``balance``: yaw, and pitch with the nose down.
+        self.lean = [0.0, 0.0]
         self.right = RIGHT_REMOTE
         #: The speed level, as a multiple of the speed at level ``low`` (1).
         self.speed_factor = 1.0
@@ -107,7 +122,13 @@ class DogModel:
     def handle(self, message: dict[str, Any]) -> None:
         self.received.append(message)
         try:
-            protocol.check_outbound(message)
+            order = None
+            if self.operator and message.get("type") == "cmd" and message.get("cmd") not in protocol.ALLOWED_CMDS:
+                order = next((c for c in OperatorCommand if c.value == message["cmd"]), None)
+            joystick = message.get("joystick") or [0.0] * 4
+            lean = self.operator and self.posture == "balance" and not (
+                joystick[protocol.FORWARD] or joystick[protocol.LATERAL])
+            protocol.check_outbound(message, operator=order, lean=lean)
         except protocol.ProtocolError as error:
             self.violations.append(str(error))
             return
@@ -147,6 +168,8 @@ class DogModel:
             self.right = RIGHT_SDK
         elif not self._may_drive(role):
             return False
+        elif self.operator and code in {c.value for c in OperatorCommand}:
+            return self._order(OperatorCommand(code))
         elif code == Cmd.STAND_UP:
             # ASSUMPTION, not yet seen on the robot: that 0x7A also takes the dog out of lock.
             self.posture = "stand_up"
@@ -161,8 +184,32 @@ class DogModel:
             self.velocity = [0.0, 0.0, 0.0]
         return True
 
+    def _order(self, order: OperatorCommand) -> bool:
+        """An operator command. ASSUMPTION: that tricks are ignored without Turbo and off its feet."""
+        if order in LEVELS:
+            self.level = LEVELS[order]
+            self.speed_factor = LEVEL_FACTOR[self.level]
+        elif order is OperatorCommand.STAY and self.posture == "stand_up":
+            self.posture, self.velocity = "balance", [0.0, 0.0, 0.0]
+        elif order is OperatorCommand.MOVE and self.posture == "balance":
+            self.posture, self.lean = "stand_up", [0.0, 0.0]
+        elif order in TRICK_TYPES and self.turbo and self.posture == "stand_up":
+            self._trick = TRICK_TYPES[order], self.now
+            if order is OperatorCommand.BIPED:
+                self.posture = "biped"
+        else:
+            return False
+        return True
+
     def _remote(self, axes: list[float], role: str) -> None:
-        if not self._may_drive(role) or self.posture != "stand_up":
+        if not self._may_drive(role):
+            return
+        if self.operator and self.posture == "balance":
+            self.lean = [protocol.AXIS_SIGN * axes[protocol.YAW] * FULL_LEAN["yaw"],
+                         protocol.AXIS_SIGN * axes[protocol.PITCH] * FULL_LEAN["pitch"]]
+            self.motion_at = self.now
+            return
+        if self.posture not in ("stand_up", "biped"):
             return
         scale = protocol.AXIS_SIGN * self.speed_factor
         self.velocity = [
@@ -189,7 +236,9 @@ class DogModel:
     def step(self, dt: float) -> None:
         self.now += dt
         if self.now - self.motion_at > self.motion_timeout_s:
-            self.velocity = [0.0, 0.0, 0.0]
+            self.velocity, self.lean = [0.0, 0.0, 0.0], [0.0, 0.0]
+        if self._trick and self.posture != "biped" and self.now - self._trick[1] > TRICK_S:
+            self._trick = None
         forward, lateral, yaw_rate = self.velocity
         x, y, yaw = self.pose
         c, s = math.cos(yaw), math.sin(yaw)
@@ -201,12 +250,21 @@ class DogModel:
             "type": "feedback",
             "function": self.function,
             "control_mode": CONTROL_MODE.get(self.posture, self.posture),
-            "motion_mode": "none",
-            "motion_type": "none",
+            **self._motion(),
             "motor_temp": [30] * 16,
             "temp_flag": 0,
             "target_id": 0,
         }
+
+    def _motion(self) -> dict[str, str]:
+        if not self.operator:
+            return {"motion_mode": "none", "motion_type": "none"}
+        if not self.turbo:
+            return {"motion_mode": "forbid", "motion_type": "forbid"}
+        if self._trick:
+            return {"motion_mode": "running", "motion_type": self._trick[0]}
+        # Under the SDK the robot says "running" with no trick under way.
+        return {"motion_mode": "running" if self.right == RIGHT_SDK else "rest", "motion_type": "unknown"}
 
     def dog_state(self) -> dict[str, Any]:
         forward, lateral, yaw_rate = self.velocity
@@ -238,18 +296,21 @@ class DogModel:
         }
 
     def imu_info(self) -> dict[str, Any]:
-        yaw = self.pose[2]
+        yaw = self.pose[2] + self.lean[0]
+        # Nose down is positive. On two legs the robot reads about -86 degrees.
+        pitch = -1.5 if self.posture == "biped" else self.lean[1]
         return {
             "type": "imu_info",
             "quat": [math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)],
-            "rpy": [0.0, 0.0, yaw],
+            "rpy": [0.0, pitch, yaw],
             "gyro": [0.0, 0.0, self.velocity[2]],
             "acc": [0.0, 0.0, 9.81],
         }
 
     def state_messages(self) -> list[dict[str, Any]]:
         """One of each state message; a connected client gets them."""
-        return [self.feedback(), self.dog_state(), self.odom_info(), self.imu_info(), dict(FAKE_VERSION)]
+        level = [{"type": "speed_set", "level": self.level}] if self.operator else []
+        return [self.feedback(), self.dog_state(), self.odom_info(), self.imu_info(), dict(FAKE_VERSION), *level]
 
 
 class UdpDog:

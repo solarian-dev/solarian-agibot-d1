@@ -137,8 +137,25 @@ def remote(forward: float, lateral: float, yaw: float) -> dict[str, Any]:
     return {"type": "remote", "role": ROLE, "joystick": axes, "button": [0.0] * BUTTON_COUNT}
 
 
-def check_outbound(message: Any, *, operator: OperatorCommand | None = None) -> None:
-    """Require a normal packet or an exact match to the supplied operator command."""
+def lean(yaw: float, pitch: float) -> dict[str, Any]:
+    """The joystick that turns the body over still feet in ``stay``. Positive: to its left, and nose down.
+
+    The nose-down direction of the motor's own pitch rate was recorded on the
+    robot. ASSUMPTION: that the joystick inverts this axis as it does the others.
+    """
+    message = remote(0.0, 0.0, yaw)
+    pitch = float(pitch)
+    if not math.isfinite(pitch) or abs(pitch) > 1.0:
+        raise ProtocolError(f"D1: joystick axes are finite and within [-1, 1], got {pitch!r}")
+    message["joystick"][PITCH] = AXIS_SIGN * pitch if pitch else 0.0
+    return message
+
+
+def check_outbound(message: Any, *, operator: OperatorCommand | None = None, lean: bool = False) -> None:
+    """Require a normal packet or an exact match to the supplied operator command.
+
+    ``lean``: the caller has just seen the dog in ``stay``, so the joystick may pitch it, and not walk it.
+    """
     if not isinstance(message, dict):
         raise ProtocolError(f"D1: a message is a JSON object, got {type(message).__name__}")
     kind = message.get("type")
@@ -166,15 +183,17 @@ def check_outbound(message: Any, *, operator: OperatorCommand | None = None) -> 
                 raise ProtocolError(f"D1: joystick axes are numbers, got {value!r}")
             if not math.isfinite(value) or abs(value) > 1.0:
                 raise ProtocolError(f"D1: joystick axes are finite and within [-1, 1], got {value!r}")
-        if axes[PITCH] != 0:
-            raise ProtocolError("D1: the client never pitches the body")
+        if axes[PITCH] != 0 and not lean:
+            raise ProtocolError("D1: the client never pitches the body outside stay")
+        if lean and (axes[FORWARD] or axes[LATERAL]):
+            raise ProtocolError("D1: a lean never asks for a walk")
         if buttons != [0.0] * BUTTON_COUNT:
             raise ProtocolError(f"D1: the client sends {BUTTON_COUNT} buttons, all zero")
 
 
-def encode(message: dict[str, Any], *, operator: OperatorCommand | None = None) -> bytes:
+def encode(message: dict[str, Any], *, operator: OperatorCommand | None = None, lean: bool = False) -> bytes:
     """The datagram for ``message``, after :func:`check_outbound`."""
-    check_outbound(message, operator=operator)
+    check_outbound(message, operator=operator, lean=lean)
     return json.dumps(message, separators=(",", ":"), allow_nan=False).encode()
 
 

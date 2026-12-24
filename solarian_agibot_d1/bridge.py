@@ -112,6 +112,10 @@ MAX_AXIS = 0.5
 #: before the bridge stops and yields: the robot is at a faster speed level
 #: than :data:`FULL_SCALE` assumes, or walks on its own.
 OVERSPEED = np.array([0.25, 0.2, 0.4])
+#: How much faster than at level ``low`` the same joystick goes, from the robot's speed file.
+LEVEL_SCALE = {"low": 1.0, "mid": 2.0, "high": 3.0}
+#: m/s forward and rad/s that lean the body as far as :data:`MAX_AXIS` allows, about half its reach.
+FULL_LEAN = np.array([0.25, 0.4])
 #: Firmware versions the bridge commands. A robot that reports none of
 #: these in its ``version`` messages is observed only.
 #: ASSUMPTION: that the motion controller's version is in those messages.
@@ -147,6 +151,9 @@ class D1Bridge(PeriodicBridge):
     battery_floor: float = BATTERY_FLOOR
     #: Whether walking past :data:`OVERSPEED` hands the robot back. False: it is only braked while it lasts.
     overspeed_hands_back: bool = True
+    #: Drive inside the operator's modes too: in ``stay`` a twist leans the body, forward puts
+    #: its nose down, and the speed limit follows the level the operator chose.
+    operator_drive: bool = False
 
     def __init__(self, transport: D1Transport):
         super().__init__()
@@ -197,6 +204,8 @@ class D1Bridge(PeriodicBridge):
         self.standing = False
         # Start of the current continuously walkable interval, on the module clock.
         self.walk_since: float | None = None
+        #: The posture :attr:`walk_since` counts from: a twist for one is never sent in the other.
+        self._drive_mode: str | None = None
         self._posture_pending: tuple[bool, float] | None = None
         self._stepped_at: float | None = None
         #: Until when zeros stream after commanding stopped mid-walk.
@@ -324,6 +333,12 @@ class D1Bridge(PeriodicBridge):
                 if forward or lateral or angular:
                     self._turbo.reset()
                 self.twist.set(forward, lateral, angular, at=self.clock())
+
+    def _speed_limit(self, now: float) -> np.ndarray:
+        scale = 1.0
+        if self.operator_drive and (level := _fresh(self.transport.latest("speed_set"), now, 3.5)):
+            scale = LEVEL_SCALE.get(level.get("level"), 1.0)
+        return MAX_TWIST * scale + OVERSPEED
 
     def turbo_status(self) -> str:
         """Diagnostic only. Discrete commands recheck live feedback under both locks."""
@@ -457,12 +472,12 @@ class D1Bridge(PeriodicBridge):
                 if turbo == "off":
                     if command not in protocol.LEVELS and command not in protocol.MODES:
                         return "LAB not ready"
-                elif turbo == "sdk_idle":
+                elif turbo == "sdk_idle" and not self._turbo.idle_verified:
                     # Do not generalize the handoff observation to locomotion or stunts.
                     if command not in protocol.LEVELS and command not in (
                             protocol.OperatorCommand.STAY, protocol.OperatorCommand.GREET):
                         return "requires LAB rest"
-                elif turbo != "sdk_rest":
+                elif turbo not in ("sdk_rest", "sdk_idle"):
                     return "busy or unknown"
                 if command in protocol.LEVELS or command is protocol.OperatorCommand.CRAWL_FORWARD:
                     speed = self.transport.latest("speed_set")
@@ -583,7 +598,9 @@ class D1Bridge(PeriodicBridge):
             if version is not None and motion_control_version(version[0]) in ALLOWED_FIRMWARE:
                 self.firmware_ok = True
             self.stationary = body is not None and bool(np.all(np.abs(body) < STILL))
-            self.standing = feedback is not None and protocol.text(feedback.get("control_mode")) in WALKING_MODES
+            mode = protocol.text(feedback.get("control_mode")) if feedback is not None else None
+            self.standing = mode in WALKING_MODES
+            drive_mode = mode if self.standing or (self.operator_drive and mode == "stay") else None
             watch = self.watch
             if self.taking_since is not None:
                 if (now - self.taking_since > TAKE_TIMEOUT_S or not self.link_ok or interval > STATE_MAX_AGE_S
@@ -605,7 +622,7 @@ class D1Bridge(PeriodicBridge):
                     by = "remote" if self.remote_confirmed else "unknown"
                 elif self.battery is not None and self.battery < self.battery_floor:
                     why, by = f"the battery is at {self.battery:.0f} %", "battery"
-                elif body is not None and np.any(np.abs(body) > MAX_TWIST + OVERSPEED):
+                elif body is not None and drive_mode != "stay" and np.any(np.abs(body) > self._speed_limit(now)):
                     why, by = f"the robot walks at {np.round(body, 2).tolist()}, faster than Solarian sends", "overspeed"
                     if not self.overspeed_hands_back:
                         self.warn("overspeed", f"D1: {why}; braking it while that lasts")
@@ -677,9 +694,12 @@ class D1Bridge(PeriodicBridge):
                 elif now - issued > POSTURE_CONFIRM_S:
                     self.warn("posture unconfirmed", "D1: the dog did not confirm the posture; it does not walk until "
                                                      "a stand up or lie down is sent again")
-            if can_command and self.standing and self._posture_pending is None:
-                if self.walk_since is None:
+            if can_command and drive_mode is not None and self._posture_pending is None:
+                if self.walk_since is None or drive_mode != self._drive_mode:
+                    if self.walk_since is not None:
+                        self.twist.cancel()
                     self.walk_since = now
+                self._drive_mode = drive_mode
             else:
                 if self.walk_since is not None and self.twist.streamed:
                     self._zeros_until = now + STOP_STREAM_S
@@ -731,6 +751,10 @@ class D1Bridge(PeriodicBridge):
             normalized = [0.0, 0.0, 0.0]
         else:
             return
+        leaning = publish and drive_mode == "stay"
+        if leaning:
+            pitch, yaw = (float(v) for v in np.clip(twist[[0, 2]] / FULL_LEAN, -1, 1) * MAX_AXIS)
+            normalized = [pitch, 0.0, yaw]
         # Serialize with HOLD_SAFE and close, including a twist computed before either.
         try:
             with self._cmd_lock:
@@ -738,7 +762,10 @@ class D1Bridge(PeriodicBridge):
                     return
                 if any(normalized):
                     self._walked = True
-                transport.send_motion(*normalized)
+                if leaning:
+                    transport.send_lean(yaw, pitch)
+                else:
+                    transport.send_motion(*normalized)
         except OSError as error:
             self.warn("send", f"D1: could not send the joystick ({error}); the Wi-Fi may be down")
             self.link_lost("joystick send failed")

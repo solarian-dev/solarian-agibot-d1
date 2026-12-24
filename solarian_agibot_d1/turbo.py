@@ -28,6 +28,10 @@ def fields(feedback):
 class TurboMonitor:
     """Only learn a running baseline across our own stationary transfer from the remote."""
 
+    #: Take ``running`` with no trick named, on a still dog under the SDK, for rest at any time. Only for
+    #: a robot where a person checked that Turbo reads so. Tricks and walks end the learned baseline.
+    idle_verified = False
+
     def __init__(self):
         self.reset()
 
@@ -72,7 +76,8 @@ class TurboMonitor:
                 self._transfer = None
             if motion == "rest":
                 ready = "remote_rest" if owner == "remote" else "sdk_rest"
-            elif owner == "sdk" and self._transfer is not None and stamp > self._transfer:
+            elif owner == "sdk" and (self.idle_verified or (
+                    self._transfer is not None and stamp > self._transfer)):
                 ready = "sdk_idle"
             else:
                 self.reset()

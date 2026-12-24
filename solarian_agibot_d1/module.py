@@ -98,6 +98,9 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         self.locked = False
         self._sim_disarmed = False
         self.operator_actions: frozenset[str] = frozenset()
+        #: Drive in the operator's modes too (:attr:`D1Bridge.operator_drive`), and whether a person
+        #: checked on this robot how Turbo reads (:attr:`TurboMonitor.idle_verified`).
+        self.operator_drive = self.turbo_verified = False
         self._operator_pending = None
         self._operator_sim_mode = "rl"
         self._operator_sim_level = "low"
@@ -114,6 +117,8 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
             bridge.report_every_s = self.cfg.bridge_report_every_s
             bridge.battery_floor = self.cfg.battery_floor_pct
             bridge.overspeed_hands_back = self.cfg.overspeed_hands_back
+            bridge.operator_drive = self.operator_drive
+            bridge._turbo.idle_verified = self.turbo_verified
 
     def _stop_ramp(self) -> None:
         """Stop at once, not at the acceleration limits: the robot is not walking on Solarian's twist."""

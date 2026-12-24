@@ -89,6 +89,10 @@ class D1Transport(ABC):
     def send_motion(self, forward: float, lateral: float, yaw: float) -> None:
         """The joystick for a normalized body twist, each axis in [-1, 1]."""
 
+    def send_lean(self, yaw: float, pitch: float) -> None:
+        """The joystick that turns the body in ``stay`` (:func:`~solarian_agibot_d1.protocol.lean`)."""
+        raise NotImplementedError
+
 
 def bind_local(bind: tuple[str, int]) -> socket.socket:
     """A UDP socket bound to ``bind``, the port the dog sends its state to.
@@ -181,11 +185,11 @@ class UdpTransport(D1Transport):
         return self._sock.getsockname()
 
     # ---- sending ---------------------------------------------------------------
-    def _send(self, message: dict[str, Any], *, operator=None) -> None:
+    def _send(self, message: dict[str, Any], *, operator=None, lean=False) -> None:
         """The only way out to the robot: the allow-list, then one address."""
         if self.read_only and message.get("type") != "heartbeat":
             raise ReadOnlyError(f"D1: the read-only transport sends heartbeats only, not {message.get('type')!r}")
-        datagram = protocol.encode(message, operator=operator)
+        datagram = protocol.encode(message, operator=operator, lean=lean)
         sock = self._sock
         if sock is None:
             raise ConnectionError("D1: the UDP transport is not open")
@@ -204,12 +208,17 @@ class UdpTransport(D1Transport):
             self._send(protocol.cmd(code))
 
     def send_motion(self, forward: float, lateral: float, yaw: float) -> None:
+        self._send_joystick(protocol.remote(forward, lateral, yaw))
+
+    def send_lean(self, yaw: float, pitch: float) -> None:
+        self._send_joystick(protocol.lean(yaw, pitch), lean=True)
+
+    def _send_joystick(self, message: dict[str, Any], *, lean: bool = False) -> None:
         if self.read_only:
             raise ReadOnlyError("D1: the read-only transport sends no joystick")
-        message = protocol.remote(forward, lateral, yaw)
         with self._send_lock:
-            self._send(message)
-            self._moving_since_refresh = time.monotonic() if (forward or lateral or yaw) else None
+            self._send(message, lean=lean)
+            self._moving_since_refresh = time.monotonic() if any(message["joystick"]) else None
             self._zeros_until = -1.0
             sent_ns = time.monotonic_ns()
         _trace_motion(message, sent_ns)
@@ -284,6 +293,8 @@ class FakeTransport(D1Transport):
         self._at: float | None = None
         #: Every normalized joystick sent, in order.
         self.motions: list[tuple[float, float, float]] = []
+        #: Every lean sent, in order: yaw and pitch.
+        self.leans: list[tuple[float, float]] = []
         #: Every action code sent, in order.
         self.cmds: list[int] = []
         self.is_open = False
@@ -327,6 +338,23 @@ class FakeTransport(D1Transport):
             self.motions.append((float(forward), float(lateral), float(yaw)))
             self.dog.handle(message)
         _trace_motion(message, time.monotonic_ns())
+
+    def send_lean(self, yaw: float, pitch: float) -> None:
+        if self.read_only:
+            raise ReadOnlyError("D1: the read-only transport sends no joystick")
+        message = protocol.lean(yaw, pitch)
+        self._advance()
+        with self._lock:
+            self.leans.append((float(yaw), float(pitch)))
+            self.dog.handle(message)
+        _trace_motion(message, time.monotonic_ns())
+
+    def send_operator(self, command: protocol.OperatorCommand) -> None:
+        if self.read_only:
+            raise ReadOnlyError("D1: the read-only transport sends no action code")
+        self._advance()
+        with self._lock:
+            self.dog.handle({"type": "cmd", "role": protocol.ROLE, "cmd": command.value})
 
 
 def _is_loopback(host: str) -> bool:
