@@ -623,7 +623,11 @@ The [L1 command definitions](https://github.com/zsibot/genisom_L1_sdk/blob/main/
 distinguish the balance and move modes, three speed levels, GREET, two-leg
 stand, jumps, backflip and forward crawl. The bridge checks live SDK control
 and stillness even for level commands. Tricks need confirmed LAB readiness.
-The plugin cannot enable LAB. The bridge reads both motion fields. Under
+`TURBO_ON` and `TURBO_OFF` switch LAB with the codes of the vendor's own
+example, from which they were taken: `CRAWL` lowers the standing dog in place,
+`RISE` stands it up from there, and a second `BIPED` brings it down from two
+legs. They follow the documentation and the emulator only: none has been sent
+to a real dog. On two legs every other command is refused. The bridge reads both motion fields. Under
 the SDK, `running` alone cannot confirm a trick or prove readiness. A
 candidate idle baseline requires explicit `motion_type=unknown`, a
 stationary transfer from `remote/rl/rest/unknown` through this bridge,
@@ -635,7 +639,7 @@ Turbo on: until then the bridge refuses the other tricks. Any posture
 or trick request consumes the baseline. No trick is confirmed by this signal.
 
 With `operator_drive` set on the base module, the dog can also be driven
-between these commands. In Stay a twist leans the body instead of walking:
+between these commands, crouched included. In Stay a twist leans the body instead of walking:
 `vx` tilts it, nose down when positive, and `wz` turns it. The sign of the
 tilt still needs checking on hardware. The speed limit follows the reported
 level.

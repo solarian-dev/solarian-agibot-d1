@@ -58,7 +58,11 @@ class OperatorCommand(Enum):
 
     https://github.com/zsibot/genisom_L1_sdk/blob/main/include/zsibot_sdk/zsibot_define.h
     GREET does not document a second, independent paw action. CRAWL_FORWARD
-    can move immediately. Never treat it as a stationary height adjustment.
+    can move immediately. Never treat it as a stationary height adjustment:
+    CRAWL lowers the standing dog in place and RISE stands it up from there.
+    BIPED sent again on two legs comes down (the vendor's example,
+    example/sdk_control.cpp). None of these three uses of a code, nor
+    TURBO_ON and TURBO_OFF, has been tried from the SDK on a D1 Ultra.
     """
 
     STAY = 0x9A
@@ -72,10 +76,17 @@ class OperatorCommand(Enum):
     GREET = 0x04
     BIPED = 0x05
     CRAWL_FORWARD = 0x09
+    CRAWL = 0x6A
+    RISE = 0x7A
+    #: LAB mode, which the tricks need. The robot does not check who has control.
+    TURBO_ON = 0xC1
+    TURBO_OFF = 0xC2
 
 
 LEVELS = {OperatorCommand.SLOW: "low", OperatorCommand.MODERATE: "mid", OperatorCommand.FAST: "high"}
-MODES = {OperatorCommand.STAY: "stay", OperatorCommand.MOVE: "rl"}
+MODES = {OperatorCommand.STAY: "stay", OperatorCommand.MOVE: "rl", OperatorCommand.CRAWL: "stand_down",
+         OperatorCommand.RISE: "rl"}
+TURBO = {OperatorCommand.TURBO_ON: True, OperatorCommand.TURBO_OFF: False}
 
 
 class Cmd(IntEnum):

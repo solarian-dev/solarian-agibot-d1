@@ -19,6 +19,18 @@ def activity(feedback):
                 "unloading_squat", "crawl_forward", "1", "2", "3", "4", "5", "8", "9"))
 
 
+def on_two_legs(feedback):
+    return activity(feedback) and text(feedback.get("motion_type")) in ("two_leg_stand", "5")
+
+
+def switched_on(feedback):
+    """Whether the robot says that Turbo is on, or None if it says neither."""
+    motion, kind = text(feedback.get("motion_mode")), text(feedback.get("motion_type"))
+    if motion == kind == "forbid":
+        return False
+    return True if motion in ("rest", "running") and kind == "unknown" else None
+
+
 def fields(feedback):
     owner = "sdk" if sdk_has_control(feedback) else text(feedback.get("function"))
     return (owner, text(feedback.get("control_mode")), text(feedback.get("motion_mode")),

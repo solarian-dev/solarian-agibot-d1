@@ -26,8 +26,8 @@ from solarian_agibot_d1.bridge import BATTERY_FLOOR
 from solarian_agibot_d1.bus import D1Bus, height_percent
 from solarian_agibot_d1.events import D1Event
 from solarian_agibot_d1.common.operator import OperatorEvents
-from solarian_agibot_d1.turbo import activity
-from solarian_agibot_d1.protocol import Cmd, LEVELS, MODES, OperatorCommand, sdk_has_control
+from solarian_agibot_d1.turbo import activity, on_two_legs, switched_on
+from solarian_agibot_d1.protocol import Cmd, LEVELS, MODES, TURBO, OperatorCommand, sdk_has_control
 
 logger = logging.getLogger("module")
 
@@ -105,6 +105,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         #: checked on this robot how Turbo reads (:attr:`TurboMonitor.idle_verified`).
         self.operator_drive = self.turbo_verified = False
         self._operator_pending = None
+        self._coming_down = False
         self._operator_sim_mode = "rl"
         self._operator_sim_level = "low"
         self._brake_token: str | None = None
@@ -317,6 +318,8 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         elif np.any(self.target_twist) or np.any(self.twist):
             why = "moving"
         elif (bridge := self.bridge()) is not None:
+            seen = bridge.transport.latest("feedback")
+            self._coming_down = command is OperatorCommand.BIPED and bool(seen) and on_two_legs(seen[0])
             why = bridge.operator_command(command, deadline)
             if why is None:
                 self._operator_pending = command, token, time.monotonic()
@@ -338,7 +341,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         ok = False
         if not bridge.can_command or self._braking():
             why = "interrupted"
-        elif now - issued > 3.:
+        elif now - issued > (5. if command is OperatorCommand.RISE else 3.):
             why = "unconfirmed"
         elif not report or report[1] <= issued or not 0 <= now - report[1] < .5:
             return
@@ -351,6 +354,10 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
                 ok = bool(level and issued < level[1] <= now and level[0].get("level") == LEVELS[command])
             elif command in MODES:
                 ok = feedback.get("control_mode") == MODES[command]
+            elif command in TURBO:
+                ok = switched_on(feedback) is TURBO[command]
+            elif self._coming_down:
+                ok = not on_two_legs(feedback) and feedback.get("control_mode") == "rl"
             elif command is OperatorCommand.CRAWL_FORWARD and feedback.get("control_mode") == "stand_down":
                 ok = True  # Lowered stance only, not proof of travel.
             else:

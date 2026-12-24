@@ -47,7 +47,7 @@ from solarian_agibot_d1 import protocol
 from solarian_agibot_d1.common.bridge import BridgeRegistry, PeriodicBridge, TwistStream, integrate_odometry
 from solarian_agibot_d1.common.operator import OperatorWatch
 from solarian_agibot_d1.protocol import Cmd
-from solarian_agibot_d1.turbo import MAX_GAP_S, TurboMonitor
+from solarian_agibot_d1.turbo import MAX_GAP_S, TurboMonitor, on_two_legs
 from solarian_agibot_d1.transport import MOTION_WATCHDOG_S, D1Transport, make_transport
 
 logger = logging.getLogger(__name__)
@@ -456,7 +456,8 @@ class D1Bridge(PeriodicBridge):
                 report = self.transport.latest("feedback")
                 if not report or not 0 <= self.clock() - report[1] < STATE_MAX_AGE_S or not protocol.sdk_has_control(report[0]):
                     return "feedback"
-                expected = "stay" if command is protocol.OperatorCommand.MOVE else "rl"
+                expected = {protocol.OperatorCommand.MOVE: "stay", protocol.OperatorCommand.RISE: "stand_down"}.get(
+                    command, "rl")
                 if protocol.text(report[0].get("control_mode")) != expected:
                     return "requires " + expected
                 checked_at = self.clock()
@@ -464,13 +465,18 @@ class D1Bridge(PeriodicBridge):
                     self._turbo.reset()
                     return "feedback"
                 turbo = self._turbo.check(report, checked_at)
-                if turbo == "off":
-                    if command not in protocol.LEVELS and command not in protocol.MODES:
+                if (command is protocol.OperatorCommand.BIPED and on_two_legs(report[0])
+                        or command is protocol.OperatorCommand.RISE):
+                    pass  # Coming down or up again. The monitor does not follow the dog crouched.
+                elif turbo == "off":
+                    if command is not protocol.OperatorCommand.TURBO_ON and command not in protocol.LEVELS and (
+                            command not in protocol.MODES):
                         return "LAB not ready"
                 elif turbo == "sdk_idle" and not self._turbo.idle_verified:
                     # Do not generalize the handoff observation to locomotion or stunts.
                     if command not in protocol.LEVELS and command not in (
-                            protocol.OperatorCommand.STAY, protocol.OperatorCommand.GREET):
+                            protocol.OperatorCommand.STAY, protocol.OperatorCommand.GREET, protocol.OperatorCommand.CRAWL,
+                            protocol.OperatorCommand.TURBO_OFF):
                         return "requires LAB rest"
                 elif turbo not in ("sdk_rest", "sdk_idle"):
                     return "busy or unknown"
@@ -595,7 +601,7 @@ class D1Bridge(PeriodicBridge):
             self.stationary = body is not None and bool(np.all(np.abs(body) < STILL))
             mode = protocol.text(feedback.get("control_mode")) if feedback is not None else None
             self.standing = mode in WALKING_MODES
-            drive_mode = mode if self.standing or (self.operator_drive and mode == "stay") else None
+            drive_mode = mode if self.standing or (self.operator_drive and mode in ("stay", "stand_down")) else None
             watch = self.watch
             if self.taking_since is not None:
                 if (now - self.taking_since > TAKE_TIMEOUT_S or not self.link_ok or interval > STATE_MAX_AGE_S

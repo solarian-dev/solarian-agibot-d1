@@ -7,7 +7,7 @@ from solarian_hand_signs.event import HandSignEvent
 from solarian_agibot_d1.actions import D1Action
 
 #: Reserved for this plugin; see agent/AGENTS.md.
-D1_RANGE = range(165, 170)
+D1_RANGE = {*range(165, 170), 182}
 
 
 def numbers(cls):

@@ -58,7 +58,8 @@ FAKE_VERSION = {"type": "version", "version": {"mc": "0.5.1-xg", "dog_task": "em
 #: (seen under the remote): ``init`` lying and damped, ``rl`` standing and ready to walk,
 #: ``stay`` locked. Postures not listed
 #: are reported by their own name.
-CONTROL_MODE = {"stand_down": "init", "stand_up": "rl", "lock": "stay", "balance": "stay", "biped": "rl"}
+CONTROL_MODE = {"stand_down": "init", "stand_up": "rl", "lock": "stay", "balance": "stay", "biped": "rl",
+                "crawl": "stand_down"}
 #: Speed at each level over the one at ``low``, and how each trick is named while it lasts.
 LEVEL_FACTOR = {"low": 1.0, "mid": 2.0, "high": 3.0}
 #: ASSUMPTION: the names, from the vendor's SDK; the robot's own were not recorded.
@@ -160,7 +161,9 @@ class DogModel:
         """Whether the dog takes the action code."""
         if code in self.ignored_cmds:
             return False
-        if code == Cmd.REMOTE_CONTROL:
+        if self.operator and code in (OperatorCommand.TURBO_ON.value, OperatorCommand.TURBO_OFF.value):
+            self.turbo = code == OperatorCommand.TURBO_ON.value  # Whoever has control.
+        elif code == Cmd.REMOTE_CONTROL:
             self.right = RIGHT_REMOTE
         elif code == Cmd.SDK_CONTROL:
             if not self.stationary:
@@ -168,7 +171,8 @@ class DogModel:
             self.right = RIGHT_SDK
         elif not self._may_drive(role):
             return False
-        elif self.operator and code in {c.value for c in OperatorCommand}:
+        elif (self.operator and code not in (Cmd.SIT_DOWN, Cmd.STAND_UP)
+              and code in {c.value for c in OperatorCommand}):
             return self._order(OperatorCommand(code))
         elif code == Cmd.STAND_UP:
             # ASSUMPTION, not yet seen on the robot: that 0x7A also takes the dog out of lock.
@@ -180,7 +184,8 @@ class DogModel:
             self.posture = "lock"
             self.velocity = [0.0, 0.0, 0.0]
         elif code == Cmd.SIT_DOWN:
-            self.posture = "stand_down"
+            # From standing the real dog crouches in place.
+            self.posture = "crawl" if self.operator and self.posture in ("stand_up", "crawl") else "stand_down"
             self.velocity = [0.0, 0.0, 0.0]
         return True
 
@@ -193,6 +198,8 @@ class DogModel:
             self.posture, self.velocity = "balance", [0.0, 0.0, 0.0]
         elif order is OperatorCommand.MOVE and self.posture == "balance":
             self.posture, self.lean = "stand_up", [0.0, 0.0]
+        elif order is OperatorCommand.BIPED and self.posture == "biped":
+            self.posture, self._trick, self.velocity = "stand_up", None, [0.0, 0.0, 0.0]
         elif order in TRICK_TYPES and self.turbo and self.posture == "stand_up":
             self._trick = TRICK_TYPES[order], self.now
             if order is OperatorCommand.BIPED:
@@ -209,7 +216,7 @@ class DogModel:
                          protocol.AXIS_SIGN * axes[protocol.PITCH] * FULL_LEAN["pitch"]]
             self.motion_at = self.now
             return
-        if self.posture not in ("stand_up", "biped"):
+        if self.posture not in ("stand_up", "biped", "crawl"):
             return
         scale = protocol.AXIS_SIGN * self.speed_factor
         self.velocity = [
@@ -283,7 +290,7 @@ class DogModel:
     @property
     def body_height(self) -> float:
         """m, as the real dog reports it standing and lying."""
-        return 0.09 if self.posture == "stand_down" else 0.325
+        return {"stand_down": 0.09, "crawl": 0.20}.get(self.posture, 0.325)
 
     def odom_info(self) -> dict[str, Any]:
         forward, lateral, yaw_rate = self.velocity

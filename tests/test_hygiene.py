@@ -54,7 +54,11 @@ SECRET = re.compile(r"(?i)(?:password|token|secret)\w*['\"]?\s*[=:]\s*(['\"])[^'
 # Lines in the git history that match on purpose, by the sha256 of the
 # line, with the reason: the test warns about them instead of failing. Lines
 # this file still holds are its examples, not listed.
-KNOWN_IN_HISTORY = {}
+KNOWN_IN_HISTORY = {
+    "fdf282a44bbf458ee642741209346003e4047b1128b388c51203aaa9cf16217d": "an example address this file used to hold",
+    "d520228c232408cb8e65389aa565b0769980eb47d7f4c1cfd3a94e7c82a490e3": "an example address this file used to hold",
+    "d51f662c84147b8f6966fdc8851e026e353e5fe27a7f9700b3ec032b15582fda": "an example address this file used to hold",
+}
 # Hashes of such lines that only another local history holds, comma-separated.
 KNOWN_IN_HISTORY |= {
     h.strip(): "listed in SOLARIAN_HYGIENE_KNOWN"

@@ -126,3 +126,47 @@ def test_a_zero_twist_can_go_out_at_once():
         base.cfg = SimpleNamespace(stop_at_once=at_once, max_linear_accel=.5, max_angular_accel=1.5)
         assert base._ramp(np.array([2., 0., 0.]), np.zeros(3), .02)[0] == pytest.approx(left)
         assert base._ramp(np.zeros(3), np.array([2., 0., 0.]), .02)[0] == pytest.approx(.01), "it still speeds up slowly"
+
+
+def turbo(bridge, transport):
+    bridge._turbo.idle_verified = True
+    step(bridge, .6)
+    order(bridge, "TURBO_ON")
+    assert transport.dog.turbo
+    step(bridge, .6)
+
+
+def test_turbo_goes_on_only_from_off_and_off_only_at_rest(driving):
+    bridge, transport = driving
+    turbo(bridge, transport)
+    order(bridge, "GREET")
+    assert bridge.operator_command(OperatorCommand.TURBO_OFF, time.monotonic() + .2) == "busy or unknown"
+    step(bridge, 3.)
+    order(bridge, "TURBO_OFF")
+    assert not transport.dog.turbo
+
+
+def test_the_second_biped_comes_down(driving):
+    bridge, transport = driving
+    turbo(bridge, transport)
+    order(bridge, "BIPED")
+    step(bridge, .3)
+    assert transport.dog.posture == "biped"
+    for other in ("JUMP", "BACKFLIP", "STAY", "CRAWL"):
+        assert bridge.operator_command(OperatorCommand[other], time.monotonic() + .2) == "busy or unknown"
+    order(bridge, "BIPED")
+    assert transport.dog.posture == "stand_up"
+
+
+def test_crawl_lowers_the_dog_in_place_it_walks_there_and_rises(driving):
+    bridge, transport = driving
+    step(bridge, .6)
+    assert bridge.operator_command(OperatorCommand.RISE, time.monotonic() + .2) == "requires stand_down"
+    order(bridge, "CRAWL")
+    assert transport.dog.feedback()["control_mode"] == "stand_down" and transport.dog.pose[0] == 0.
+    step(bridge, .5, (.3, 0., 0.))
+    assert transport.dog.pose[0] > .05
+    step(bridge, 1.)
+    assert bridge.operator_command(OperatorCommand.GREET, time.monotonic() + .2) == "requires rl"
+    order(bridge, "RISE")
+    assert transport.dog.posture == "stand_up"

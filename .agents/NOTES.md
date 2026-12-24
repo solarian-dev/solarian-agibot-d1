@@ -38,8 +38,8 @@ the Ultra: the README, the PyPI description and `agent/AGENTS.md` say so.
   locked dog until a stand up or lie down is sent.
   Generic integer commands still exclude tricks, jumps and levels. The
   experimental OperatorCommand path requires separate project opt-in, a
-  named request and a deadline from Robot. LAB toggles and the emergency
-  stop remain excluded. No operator action is validated on hardware yet.
+  named request and a deadline from Robot. LAB toggles are among them since
+  2026-12-24, by the maintainers' decision; the emergency stop remains excluded. No operator action is validated on hardware yet.
 - The transport's watchdog sends zeros for 1 s after a joystick is not
   refreshed for 0.3 s. Nothing safety-relevant is sent once: UDP loses datagrams.
 - Tests talk only to loopback; `tests/conftest.py` fails any other

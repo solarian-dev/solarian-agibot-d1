@@ -27,7 +27,7 @@ def test_only_typed_operator_packets(command):
         link.send_operator(command.value)
     link.send_operator(command)
     assert sent == [{"type": "cmd", "role": "sdk", "cmd": command.value}]
-    for code in (True, 0x5A, 0xC1, 0xC2, 0xB5):
+    for code in {True, 0x5A, 0xC1, 0xC2, 0xB5} - {command.value}:
         with pytest.raises(protocol.ProtocolError):
             protocol.encode(dict(sent[0], cmd=code), operator=command)
 
@@ -54,12 +54,12 @@ def send(base, command, seconds=.20):
     base._dispatch_action(action, time.monotonic())
 
 
-@pytest.mark.parametrize("command", list(Op))
+@pytest.mark.parametrize("command", [c for c in Op if c not in protocol.TURBO])
 def test_operator_feedback_is_later_than_send_and_activity_never_claims_success(command):
     bridge, transport = make()
     take(bridge)
     sent = []
-    feedback = dict(function="sdk", control_mode="stay" if command is Op.MOVE else "rl", motion_mode="rest", motion_type="unknown")
+    feedback = dict(function="sdk", control_mode={Op.MOVE: "stay", Op.RISE: "stand_down"}.get(command, "rl"), motion_mode="rest", motion_type="unknown")
     data = {"feedback": feedback, "speed_set": {"level": "mid"}}
     transport.send_operator = sent.append
     transport.latest = lambda kind: (data[kind], time.monotonic() - .001)
@@ -149,3 +149,25 @@ def test_lost_confirmation_does_not_retry_or_claim_success():
     base._check_operator(bridge)
     assert base.events[-1]["why"] == "unconfirmed" and not base.events[-1]["ok"]
     assert base._operator_pending is None and sent == [Op.GREET]
+
+
+@pytest.mark.parametrize("command,before,after", [
+    (Op.TURBO_ON, ("forbid", "forbid"), ("running", "unknown")), (Op.TURBO_OFF, ("rest", "unknown"), ("forbid", "forbid")),
+    (Op.BIPED, ("running", "two_leg_stand"), ("running", "unknown"))])
+def test_turbo_and_coming_down_are_confirmed_by_what_the_dog_reports(command, before, after):
+    bridge, transport = make()
+    take(bridge)
+    sent = []
+    feedback = dict(function="sdk", control_mode="rl", motion_mode=before[0], motion_type=before[1])
+    transport.send_operator = sent.append
+    transport.latest = lambda kind: (feedback, time.monotonic() - .001)
+    base = make_module()
+    base.bridge = lambda: bridge
+    settle(bridge, feedback)
+    send(base, command)
+    time.sleep(.003)
+    base._check_operator(bridge)
+    assert sent == [command] and not base.events, "nothing has changed yet"
+    feedback.update(motion_mode=after[0], motion_type=after[1])
+    base._check_operator(bridge)
+    assert base.events[-1]["ok"] and base.events[-1]["why"] == "observed"
