@@ -135,12 +135,12 @@ def test_camera_template_is_black_unless_a_deployment_names_a_source():
     D1CameraConfig.model_validate(cfg)
 
 
-def test_base_template_limits_stay_inside_the_bridges_clamp():
-    from solarian_agibot_d1.bridge import MAX_TWIST
+def test_base_template_limits_stay_inside_the_slowest_level():
+    from solarian_agibot_d1.bridge import LEVEL_TWIST
 
     cfg = load_template("base", {})
     speeds = (cfg["max_forward_speed"], cfg["max_lateral_speed"], cfg["max_angular_speed"])
-    assert all(s <= m for s, m in zip(speeds, MAX_TWIST))
+    assert all(s <= m for s, m in zip(speeds, LEVEL_TWIST["low"]))
     assert cfg["command_timeout_s"] <= 0.3
 
 

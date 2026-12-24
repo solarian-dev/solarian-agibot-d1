@@ -309,7 +309,7 @@ class DogModel:
 
     def state_messages(self) -> list[dict[str, Any]]:
         """One of each state message; a connected client gets them."""
-        level = [{"type": "speed_set", "level": self.level}] if self.operator else []
+        level = [{"type": "speed_set", "level": self.level}]
         return [self.feedback(), self.dog_state(), self.odom_info(), self.imu_info(), dict(FAKE_VERSION), *level]
 
 

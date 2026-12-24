@@ -230,9 +230,13 @@ of the [quick start](#quick-start-in-simulation)'s robot.
 ### The base
 
 The seeded limits are 0.3 m/s forward, 0.15 m/s lateral and 0.4 rad/s, and
-walking stops 0.3 s after the last `SET_VELOCITY`. The bridge clamps again,
-at 0.5 m/s forward, 0.25 m/s lateral and 0.5 rad/s, and any joystick axis at
-0.5, whatever the config says. On the robot `height` only reports, from the
+walking stops 0.3 s after the last `SET_VELOCITY`. The bridge has no
+speed limit of its own but the dog's: it reads the speed level that the dog
+reports (1, 2 or 3 m/s forward) and sends each speed at that scale, so 0.3 m/s
+is 0.3 m/s at every level. While the level is unknown it assumes the fastest,
+and the dog walks slower than asked. Raising the config's limits is the way to
+walk faster. `stop_at_once: true` sends a zero twist at once, as letting go the
+remote's stick does, instead of ramping down. On the robot `height` only reports, from the
 odometry's z, and reads 0 while the odometry is stale. The dog walks only
 standing: in sim while `height` is under 100, on the robot unless its
 `feedback.control_mode` is `rl`, the base streams zeros and logs why.

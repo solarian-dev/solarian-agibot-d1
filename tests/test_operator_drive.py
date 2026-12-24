@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from solarian_agibot_d1 import protocol
-from solarian_agibot_d1.bridge import MAX_AXIS, D1Bridge
+from solarian_agibot_d1.bridge import LEAN_AXIS, D1Bridge
 from solarian_agibot_d1.emulator import DogModel
 from solarian_agibot_d1.protocol import OperatorCommand
 from solarian_agibot_d1.transport import FakeTransport
@@ -59,7 +59,7 @@ def test_in_stay_the_keys_lean_the_body_and_the_feet_stay(driving):
     assert transport.dog.feedback()["control_mode"] == "stay" and bridge.walk_since is not None
     step(bridge, .8, (.25, 0., .4))
     yaw, pitch = transport.leans[-1]
-    assert yaw == pitch == pytest.approx(MAX_AXIS)
+    assert yaw == pitch == pytest.approx(LEAN_AXIS)
     assert transport.dog.lean[1] > 0, "forward puts the nose down"
     assert transport.dog.pose[:2] == [0., 0.] and not transport.dog.violations
     step(bridge, .8, (0., 0., 0.))
@@ -96,9 +96,8 @@ def test_a_faster_level_raises_the_speed_limit_with_it(driving):
     bridge.overspeed_hands_back = False
     order(bridge, "FAST")
     assert transport.latest("speed_set")[0]["level"] == "high"
-    step(bridge, 1., (0., 0., .4))
-    assert transport.dog.velocity[2] == pytest.approx(1.2, abs=.05)
-    assert transport.motions[-1][2] > 0, "turning at the level that was asked for is no fault"
+    step(bridge, 1., (2.5, 0., .4))
+    assert transport.dog.velocity == pytest.approx([2.5, 0., .4], abs=.05), "the speeds asked for, at any level"
 
 
 def test_a_trick_needs_turbo_and_two_legs_still_walk(driving):
@@ -114,3 +113,16 @@ def test_a_trick_needs_turbo_and_two_legs_still_walk(driving):
     assert transport.dog.imu_info()["rpy"][1] < -1.4 and transport.dog.feedback()["control_mode"] == "rl"
     step(bridge, .5, (.25, 0., 0.))
     assert transport.dog.pose[0] > 0
+
+
+def test_a_zero_twist_can_go_out_at_once():
+    import numpy as np
+    from types import SimpleNamespace
+
+    from solarian_agibot_d1.module import D1BaseModule
+
+    base = object.__new__(D1BaseModule)
+    for at_once, left in ((False, 1.99), (True, 0.)):
+        base.cfg = SimpleNamespace(stop_at_once=at_once, max_linear_accel=.5, max_angular_accel=1.5)
+        assert base._ramp(np.array([2., 0., 0.]), np.zeros(3), .02)[0] == pytest.approx(left)
+        assert base._ramp(np.zeros(3), np.array([2., 0., 0.]), .02)[0] == pytest.approx(.01), "it still speeds up slowly"

@@ -23,7 +23,7 @@ from solarian_hand_signs.action import HandSignAction
 from solarian_hand_signs.event import HandSignEvent
 
 from solarian_agibot_d1.actions import D1Action
-from solarian_agibot_d1.bridge import FULL_SCALE, REGISTRY
+from solarian_agibot_d1.bridge import LEVEL_TWIST, REGISTRY
 from solarian_agibot_d1.emulator import RIGHT_REMOTE
 from solarian_agibot_d1.events import D1Event
 from solarian_agibot_d1.module import D1BaseModule
@@ -118,7 +118,7 @@ def test_resume_postures_walking_and_close_reach_the_dog_in_order(d1):
         time.sleep(0.02)
     assert base.cfg.max_forward_speed == 0.3
     forward = [motion[0] for motion in transport.motions]
-    assert 0.05 < max(forward) <= base.cfg.max_forward_speed / FULL_SCALE[0] + 1e-6
+    assert 0.05 < max(forward) <= base.cfg.max_forward_speed / LEVEL_TWIST["low"][0] + 1e-6
     assert dog.velocity[0] > 0.05
     # The walking command not refreshed: zeros, and the dog stops.
     wait_for(lambda: transport.motions[-1] == ZERO and bridge.stationary)

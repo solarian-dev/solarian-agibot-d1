@@ -48,6 +48,9 @@ class D1BaseConfig(AgibotBaseConfig):
     battery_floor_pct: float = Field(default=BATTERY_FLOOR, ge=0.0, le=100.0)
     #: Whether walking faster than Solarian sends hands the dog back; false only brakes it while that lasts.
     overspeed_hands_back: bool = True
+    #: A zero twist goes out at once, as when the remote's stick is let go, not down the acceleration limits.
+    #: For fast walks: at 0.5 m/s^2 a dog at 2 m/s would go on for 4 m.
+    stop_at_once: bool = False
 
     @field_validator("bridge_report_every_s")
     @classmethod
@@ -124,6 +127,11 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         """Stop at once, not at the acceleration limits: the robot is not walking on Solarian's twist."""
         self._halt()
         self.twist = np.zeros(3)
+
+    def _ramp(self, current: np.ndarray, target: np.ndarray, dt: float) -> np.ndarray:
+        if self.cfg.stop_at_once and not np.any(target):
+            return np.zeros(3)
+        return super()._ramp(current, target, dt)
 
     def _track(self, command: str, token: str | None) -> None:
         self._result(False, "superseded")

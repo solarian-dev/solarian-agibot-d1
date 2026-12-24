@@ -88,7 +88,7 @@ def test_resume_takes_control_and_the_twist_streams_as_the_joystick():
     assert transport.cmds == [Cmd.SDK_CONTROL]
     bridge.set_twist(0.25, 0.0, 0.0)
     step(bridge)
-    forward = 0.25 / bridge_module.FULL_SCALE[0]
+    forward = 0.25 / bridge_module.LEVEL_TWIST["low"][0]
     assert transport.motions[-1] == pytest.approx((forward, 0.0, 0.0))
     # The joystick axis goes out negative, and the robot walks forward.
     assert transport.dog.received[-1]["joystick"][1] == pytest.approx(-forward)
@@ -158,20 +158,27 @@ def test_the_firmware_is_the_motion_controls_version_and_nothing_else():
 
 # ---- walking ---------------------------------------------------------------------
 
-def test_the_limits_agree():
-    assert np.all(bridge_module.MAX_TWIST / bridge_module.FULL_SCALE <= bridge_module.MAX_AXIS + 1e-9)
-
-
-def test_the_twist_is_clamped_and_small_components_are_zero():
+@pytest.mark.parametrize("level", ["low", "mid", "high"])
+def test_the_dogs_level_is_the_limit_and_small_components_are_zero(level):
     bridge, transport = make()
     take(bridge)
-    bridge.set_twist(3.0, -2.0, 0.01)
+    transport.dog.level = level
+    step(bridge)
+    bridge.set_twist(9.0, -9.0, 0.01)
     step(bridge)
     forward, lateral, yaw = transport.motions[-1]
-    assert forward * bridge_module.FULL_SCALE[0] == pytest.approx(bridge_module.MAX_TWIST[0])
-    assert lateral * bridge_module.FULL_SCALE[1] == pytest.approx(-bridge_module.MAX_TWIST[1])
-    assert yaw == 0.0
-    assert max(abs(forward), abs(lateral)) <= bridge_module.MAX_AXIS
+    assert (forward, lateral, yaw) == pytest.approx((1., -1., 0.))
+
+
+@pytest.mark.parametrize("level,axis", [("low", .6), ("mid", .3), ("high", .2), (None, .2), ("other", .2)])
+def test_a_speed_means_the_same_at_every_level_and_is_never_exceeded_without_one(level, axis):
+    bridge, transport = make()
+    take(bridge)
+    latest = transport.latest
+    transport.latest = lambda kind: (({"level": level}, bridge.clock()) if level else None) if kind == "speed_set" else latest(kind)
+    bridge.set_twist(.6, 0., 0.)
+    step(bridge)
+    assert transport.motions[-1] == pytest.approx((axis, 0., 0.))
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf])
@@ -338,10 +345,10 @@ def test_an_implausible_battery_reading_is_ignored():
     assert bridge_module.battery_percent(None) is None
 
 
-def test_walking_faster_than_sent_is_a_takeover():
+def test_walking_faster_than_its_level_is_a_takeover():
     bridge, transport = make()
     take(bridge)
-    transport.dog.velocity = [1.5, 0.0, 0.0]  # a faster speed level than assumed
+    transport.dog.velocity = [2.0, 0.0, 0.0]  # a faster speed level than assumed
     transport.dog.motion_at = transport.dog.now + 100.0
     step(bridge)
     assert bridge.operator == "overspeed"
@@ -361,7 +368,7 @@ def test_a_project_can_brake_on_overspeed_and_keep_control():
 
     walk()
     assert any(transport.motions[-1])
-    transport.dog.velocity = [1.5, 0.0, 0.0]
+    transport.dog.velocity = [2.0, 0.0, 0.0]
     transport.dog.motion_at = transport.dog.now + 100.0
     bridge.set_twist(0.2, 0.0, 0.0)
     step(bridge)

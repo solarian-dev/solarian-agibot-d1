@@ -10,7 +10,7 @@ which:
 - stops commanding while the robot's state is late (:data:`STATE_MAX_AGE_S`),
   and yields when the robot says someone else has control, when its state
   stops arriving (:data:`STATE_LOST_S`), when its battery is low or when the
-  dog walks faster than the fastest twist it may be sent (:data:`OVERSPEED`);
+  dog walks faster than its speed level allows (:data:`OVERSPEED`);
 - after a yield, a refused take and on close, gives control back to the
   remote: a zero joystick and ``0xAA``, again every :data:`GIVE_BACK_EVERY_S`
   until fresh ``feedback`` explicitly says ``remote``. One lost
@@ -18,7 +18,7 @@ which:
   back by itself;
 - streams the walking twist as the joystick while there is one, and zeros
   for a second after, also when it stops commanding mid-walk, clamped to
-  :data:`MAX_TWIST` and with a dead zone;
+  the dog's own speed level (:data:`LEVEL_TWIST`) and with a dead zone;
 - stands the dog up, lays it down or locks it standing when asked, only
   with control and the dog still (and standing, to lock);
 - commands only a robot whose ``version`` message gives a motion control
@@ -95,27 +95,20 @@ ODOMETRY_MAX_AGE_S = 0.5
 BATTERY_FLOOR = 20.0
 #: m/s and rad/s under which the dog counts as still.
 STILL = 0.05
-#: m/s forward and lateral, rad/s yaw: the most the bridge ever sends,
-#: whatever the modules ask. Bring-up values, well inside the robot's.
-MAX_TWIST = np.array([0.5, 0.25, 0.5])
 #: m/s and rad/s under which a component is sent as 0: ``dog_task`` has no
 #: dead zone, so a stray 0.001 would creep.
 DEAD_ZONE = np.array([0.02, 0.02, 0.03])
-#: What a full joystick axis means at the robot's speed level ``low``:
-#: forward and lateral m/s, yaw rad/s. Read from the robot's speed file;
-#: ASSUMPTION until measured on the robot. At another level a joystick goes
-#: up to three times faster, which :data:`OVERSPEED` catches only past its limit.
-FULL_SCALE = np.array([1.0, 0.5, 1.0])
-#: The most any joystick axis is sent at, whatever the level.
-MAX_AXIS = 0.5
-#: m/s and rad/s the measured body speed may exceed :data:`MAX_TWIST` by
-#: before the bridge stops and yields: the robot is at a faster speed level
-#: than :data:`FULL_SCALE` assumes, or walks on its own.
-OVERSPEED = np.array([0.25, 0.2, 0.4])
-#: How much faster than at level ``low`` the same joystick goes, from the robot's speed file.
-LEVEL_SCALE = {"low": 1.0, "mid": 2.0, "high": 3.0}
-#: m/s forward and rad/s that lean the body as far as :data:`MAX_AXIS` allows, about half its reach.
-FULL_LEAN = np.array([0.25, 0.4])
+#: What a full joystick axis means at each speed level: forward and lateral m/s, yaw rad/s, as the
+#: robot reports them in ``speed_set``. They are the only speed limit of the bridge.
+LEVEL_TWIST = {"low": (1.0, 0.5, 1.0), "mid": (2.0, 0.8, 2.0), "high": (3.0, 1.0, 3.0)}
+#: s a level the robot reported holds. It reports it about once a second.
+LEVEL_MAX_AGE_S = 3.5
+#: How much faster than its level the robot may be measured before the bridge stops: under the remote it
+#: reached 1.27 m/s at ``low``. Then it is at another level than it reported, or walks on its own.
+OVER_LEVEL, OVERSPEED = 1.3, np.array([0.25, 0.2, 0.4])
+#: The axis that leaning in ``stay`` goes up to, about half the body's reach, and the m/s forward and
+#: rad/s that ask for it.
+LEAN_AXIS, FULL_LEAN = 0.5, np.array([0.25, 0.4])
 #: Firmware versions the bridge commands. A robot that reports none of
 #: these in its ``version`` messages is observed only.
 #: ASSUMPTION: that the motion controller's version is in those messages.
@@ -152,7 +145,7 @@ class D1Bridge(PeriodicBridge):
     #: Whether walking past :data:`OVERSPEED` hands the robot back. False: it is only braked while it lasts.
     overspeed_hands_back: bool = True
     #: Drive inside the operator's modes too: in ``stay`` a twist leans the body, forward puts
-    #: its nose down, and the speed limit follows the level the operator chose.
+    #: its nose down.
     operator_drive: bool = False
 
     def __init__(self, transport: D1Transport):
@@ -334,11 +327,13 @@ class D1Bridge(PeriodicBridge):
                     self._turbo.reset()
                 self.twist.set(forward, lateral, angular, at=self.clock())
 
+    def _full_scale(self, now: float) -> np.ndarray:
+        """What a full axis means now. Without a recent level, the fastest: slower than asked, never faster."""
+        report = _fresh(self.transport.latest("speed_set"), now, LEVEL_MAX_AGE_S)
+        return np.array(LEVEL_TWIST.get(report.get("level") if report else None, LEVEL_TWIST["high"]))
+
     def _speed_limit(self, now: float) -> np.ndarray:
-        scale = 1.0
-        if self.operator_drive and (level := _fresh(self.transport.latest("speed_set"), now, 3.5)):
-            scale = LEVEL_SCALE.get(level.get("level"), 1.0)
-        return MAX_TWIST * scale + OVERSPEED
+        return OVER_LEVEL * self._full_scale(now) + OVERSPEED
 
     def turbo_status(self) -> str:
         """Diagnostic only. Discrete commands recheck live feedback under both locks."""
@@ -729,7 +724,8 @@ class D1Bridge(PeriodicBridge):
             self.twist.cancel()
             twist, publish = np.zeros(3), False
         if publish:
-            twist = np.clip(twist, -MAX_TWIST, MAX_TWIST)
+            full = self._full_scale(now)
+            twist = np.clip(twist, -full, full)
             twist[np.abs(twist) < DEAD_ZONE] = 0.0
         # The robot's own position estimate when it gives one (the real dog
         # does), else the body velocity integrated.
@@ -746,14 +742,14 @@ class D1Bridge(PeriodicBridge):
                     self._gave_back_at = self.clock()
             return
         if publish:
-            normalized = [float(v) for v in np.clip(twist / FULL_SCALE, -MAX_AXIS, MAX_AXIS)]
+            normalized = [float(v) for v in twist / full]
         elif now <= self._zeros_until:
             normalized = [0.0, 0.0, 0.0]
         else:
             return
         leaning = publish and drive_mode == "stay"
         if leaning:
-            pitch, yaw = (float(v) for v in np.clip(twist[[0, 2]] / FULL_LEAN, -1, 1) * MAX_AXIS)
+            pitch, yaw = (float(v) for v in np.clip(twist[[0, 2]] / FULL_LEAN, -1, 1) * LEAN_AXIS)
             normalized = [pitch, 0.0, yaw]
         # Serialize with HOLD_SAFE and close, including a twist computed before either.
         try:
