@@ -145,6 +145,8 @@ class D1Bridge(PeriodicBridge):
     gap_warn_s = MOTION_WATCHDOG_S / 2
     #: Percent of battery to take and keep control. 0: whoever operates the dog watches its battery.
     battery_floor: float = BATTERY_FLOOR
+    #: Whether walking past :data:`OVERSPEED` hands the robot back. False: it is only braked while it lasts.
+    overspeed_hands_back: bool = True
 
     def __init__(self, transport: D1Transport):
         super().__init__()
@@ -605,6 +607,11 @@ class D1Bridge(PeriodicBridge):
                     why, by = f"the battery is at {self.battery:.0f} %", "battery"
                 elif body is not None and np.any(np.abs(body) > MAX_TWIST + OVERSPEED):
                     why, by = f"the robot walks at {np.round(body, 2).tolist()}, faster than Solarian sends", "overspeed"
+                    if not self.overspeed_hands_back:
+                        self.warn("overspeed", f"D1: {why}; braking it while that lasts")
+                        self.twist.cancel()
+                        self._zeros_until = now + STOP_STREAM_S
+                        why = None
                 if why is not None:
                     if watch.operator == "gap":
                         logger.warning("D1: %s, handing control back", why)

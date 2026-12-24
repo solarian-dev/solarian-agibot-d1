@@ -46,6 +46,8 @@ class D1BaseConfig(AgibotBaseConfig):
     bridge_report_every_s: float = 10.0
     #: Percent of battery to take and keep control; 0 leaves the battery to whoever operates the dog.
     battery_floor_pct: float = Field(default=BATTERY_FLOOR, ge=0.0, le=100.0)
+    #: Whether walking faster than Solarian sends hands the dog back; false only brakes it while that lasts.
+    overspeed_hands_back: bool = True
 
     @field_validator("bridge_report_every_s")
     @classmethod
@@ -111,6 +113,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         if (bridge := self.bridge()) is not None:
             bridge.report_every_s = self.cfg.bridge_report_every_s
             bridge.battery_floor = self.cfg.battery_floor_pct
+            bridge.overspeed_hands_back = self.cfg.overspeed_hands_back
 
     def _stop_ramp(self) -> None:
         """Stop at once, not at the acceleration limits: the robot is not walking on Solarian's twist."""

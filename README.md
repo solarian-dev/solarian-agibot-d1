@@ -552,6 +552,8 @@ violation.
 - **The speed check is a last resort.** It trips when the measured speed passes
   0.75 m/s forward, 0.45 m/s lateral or 0.9 rad/s, whatever was asked: a dog at a
   higher speed level can go faster than asked without reaching it.
+  `overspeed_hands_back: false` in `conf/modules/base.yaml` only brakes the dog
+  while that lasts, and Solarian keeps control.
 - **What is asked meanwhile is dropped.** A `SET_VELOCITY` or a posture
   asked without control is not replayed: send it again after
   `CONTROL_RESUMED`.

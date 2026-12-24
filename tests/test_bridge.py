@@ -348,6 +348,30 @@ def test_walking_faster_than_sent_is_a_takeover():
     assert transport.motions[-1] == (0.0, 0.0, 0.0) and given_back(transport)
 
 
+def test_a_project_can_brake_on_overspeed_and_keep_control():
+    bridge, transport = make()
+    bridge.overspeed_hands_back = False
+    take(bridge)
+
+    def walk():
+        for _ in range(20):
+            bridge.set_twist(0.2, 0.0, 0.0)
+            step(bridge)
+            time.sleep(0.005)
+
+    walk()
+    assert any(transport.motions[-1])
+    transport.dog.velocity = [1.5, 0.0, 0.0]
+    transport.dog.motion_at = transport.dog.now + 100.0
+    bridge.set_twist(0.2, 0.0, 0.0)
+    step(bridge)
+    assert transport.motions[-1] == (0.0, 0.0, 0.0)
+    assert bridge.operator is None and transport.cmds == [Cmd.SDK_CONTROL]
+    transport.dog.velocity = [0.2, 0.0, 0.0]
+    walk()
+    assert any(transport.motions[-1]), "it goes on by itself"
+
+
 def test_a_gap_in_the_state_streams_zeros_but_keeps_control():
     bridge, transport = make()
     take(bridge)
