@@ -555,8 +555,15 @@ violation.
   `unknown`, `battery` or `overspeed`). After `gap`, a short loss of state, the
   bridge keeps control but the dog does not move until `RESUME_CONTROL`.
 - **The speed check is a last resort.** It trips when the measured speed passes
-  0.75 m/s forward, 0.45 m/s lateral or 0.9 rad/s, whatever was asked: a dog at a
-  higher speed level can go faster than asked without reaching it.
+  what the dog's reported level gives, by a margin, whatever was asked:
+
+  | Level | Forward | Lateral | Turning |
+  | --- | --- | --- | --- |
+  | `low` | 1.55 m/s | 0.85 m/s | 1.7 rad/s |
+  | `mid` | 2.85 m/s | 1.24 m/s | 3.0 rad/s |
+  | `high`, or not reported | 4.15 m/s | 1.5 m/s | 4.3 rad/s |
+
+  So a dog can go faster than asked without reaching it.
   `overspeed_hands_back: false` in `conf/modules/base.yaml` only brakes the dog
   while that lasts, and Solarian keeps control.
 - **What is asked meanwhile is dropped.** A `SET_VELOCITY` or a posture
