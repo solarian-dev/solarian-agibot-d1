@@ -22,7 +22,7 @@ from solarian_agibot.base import AgibotBaseConfig, AgibotBaseModule
 
 from solarian_agibot_d1.actions import D1Action
 from solarian_agibot_d1.actuator import D1BaseAxis
-from solarian_agibot_d1.bridge import BATTERY_FLOOR
+from solarian_agibot_d1.bridge import BATTERY_FLOOR, STATE_LOST_S
 from solarian_agibot_d1.bus import D1Bus, height_percent
 from solarian_agibot_d1.events import D1Event
 from solarian_agibot_d1.common.operator import OperatorEvents
@@ -48,6 +48,8 @@ class D1BaseConfig(AgibotBaseConfig):
     battery_floor_pct: float = Field(default=BATTERY_FLOOR, ge=0.0, le=100.0)
     #: Whether walking faster than Solarian sends hands the dog back; false only brakes it while that lasts.
     overspeed_hands_back: bool = True
+    #: s without valid telemetry before the dog goes back to its remote. It is braked from the first 0.5 s.
+    state_lost_s: float = Field(default=STATE_LOST_S, ge=1.0, le=60.0)
     #: A zero twist goes out at once, as when the remote's stick is let go, not down the acceleration limits.
     #: So does the end of the walk when the dog is asked only to turn.
     #: For fast walks: at 0.5 m/s^2 a dog at 2 m/s would go on for 4 m.
@@ -122,6 +124,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
             bridge.report_every_s = self.cfg.bridge_report_every_s
             bridge.battery_floor = self.cfg.battery_floor_pct
             bridge.overspeed_hands_back = self.cfg.overspeed_hands_back
+            bridge.state_lost_s = self.cfg.state_lost_s
             bridge.operator_drive = self.operator_drive
             bridge._turbo.idle_verified = self.turbo_verified
 

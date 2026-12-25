@@ -9,7 +9,7 @@ which:
   control. Solarian never takes the robot by itself;
 - stops commanding while the robot's state is late (:data:`STATE_MAX_AGE_S`),
   and yields when the robot says someone else has control, when its state
-  stops arriving (:data:`STATE_LOST_S`), when its battery is low or when the
+  stops arriving (:attr:`D1Bridge.state_lost_s`), when its battery is low or when the
   dog walks faster than its speed level allows (:data:`OVERSPEED`);
 - after a yield, a refused take and on close, gives control back to the
   remote: a zero joystick and ``0xAA``, again every :data:`GIVE_BACK_EVERY_S`
@@ -71,7 +71,7 @@ STOP_STREAM_S = 1.0
 #: s without valid telemetry before stopping and requiring another resume.
 STATE_MAX_AGE_S = 0.5
 #: s it may age before the link counts as lost and control goes back to the
-#: remote. A brief gap still disarms motion.
+#: remote, unless :attr:`D1Bridge.state_lost_s` says otherwise. A brief gap still disarms motion.
 STATE_LOST_S = 3.0
 #: s ``feedback`` (~93 Hz on the real dog) may age before control is unknown.
 FEEDBACK_MAX_AGE_S = STATE_MAX_AGE_S
@@ -144,6 +144,8 @@ class D1Bridge(PeriodicBridge):
     battery_floor: float = BATTERY_FLOOR
     #: Whether walking past :data:`OVERSPEED` hands the robot back. False: it is only braked while it lasts.
     overspeed_hands_back: bool = True
+    #: s without valid telemetry before control goes back to the remote. Until then zeros are sent.
+    state_lost_s: float = STATE_LOST_S
     #: Drive inside the operator's modes too: in ``stay`` a twist leans the body, forward puts
     #: its nose down.
     operator_drive: bool = False
@@ -152,6 +154,8 @@ class D1Bridge(PeriodicBridge):
         super().__init__()
         self.transport = transport
         self._turbo = TurboMonitor()
+        #: Since when no joystick goes out, or None.
+        self._unsent_since: float | None = None
         self._lock = threading.Lock()
         self._cmd_lock = threading.Lock()
         self.watch = OperatorWatch("D1", None)
@@ -370,7 +374,7 @@ class D1Bridge(PeriodicBridge):
             logger.info("D1: operator requested return, awaiting remote confirmation")
 
     def link_lost(self, reason: str) -> None:
-        """Disarm on a controller timeout or a failed joystick send."""
+        """Disarm on a controller timeout."""
         with self._cmd_lock, self._lock:
             self.can_command = False
             self.twist.cancel()
@@ -379,6 +383,18 @@ class D1Bridge(PeriodicBridge):
                 self.watch.yield_to("link", reason)
                 self._zeros_until = self.clock() + STOP_STREAM_S
                 self._start_give_back()
+
+    def _send_failed(self) -> None:
+        """Nothing goes out, as with the Wi-Fi down: a gap. A 0xAA would not arrive either."""
+        with self._cmd_lock, self._lock:
+            now = self.clock()
+            if self._unsent_since is None:
+                self._unsent_since = now
+            self.can_command = False
+            self.twist.cancel()
+            self._zeros_until = now + STOP_STREAM_S
+            if self.took_control and self.taking_since is None and not self.giving_back and not self.closing:
+                self.watch.yield_to("gap", "the joystick could not be sent, waiting for the link and a new resume")
 
     @property
     def operator(self) -> str | None:
@@ -616,8 +632,8 @@ class D1Bridge(PeriodicBridge):
                     watch.take_back("the robot confirmed the SDK's control")
             if watch.operator in (None, "gap") and self.taking_since is None and not self.giving_back:
                 why = None
-                if max(interval, now - self._last_good_at) > STATE_LOST_S:
-                    why, by = f"no valid control cycle for {STATE_LOST_S:.0f} s", "link"
+                if max(interval, now - self._last_good_at, now - (self._unsent_since or now)) > self.state_lost_s:
+                    why, by = f"no valid control cycle for {self.state_lost_s:.0f} s", "link"
                 elif feedback is not None and not self.sdk_has_control:
                     why = f"the robot reports control {protocol.text(feedback.get('function'))!r}"
                     by = "remote" if self.remote_confirmed else "unknown"
@@ -770,8 +786,9 @@ class D1Bridge(PeriodicBridge):
                     transport.send_motion(*normalized)
         except OSError as error:
             self.warn("send", f"D1: could not send the joystick ({error}); the Wi-Fi may be down")
-            self.link_lost("joystick send failed")
+            self._send_failed()
         else:
+            self._unsent_since = None
             self.timing.sent(time.monotonic(), moving=any(v != 0 for v in normalized))
 
 

@@ -422,6 +422,52 @@ def test_control_is_given_back_again_until_the_robot_confirms():
     assert len(given_back(transport)) == sent
 
 
+def test_a_project_can_wait_longer_for_a_lost_link_and_zeros_go_out_meanwhile():
+    bridge, transport = make()
+    bridge.state_lost_s = 30.0
+    take(bridge)
+    bridge.set_twist(0.2, 0.0, 0.0)
+    step(bridge)
+    assert any(transport.motions[-1])
+    transport.frozen = True
+    start = time.monotonic()
+    for after in (0.6, 3.1, 10.0, 29.0):
+        bridge._stepped_at = start + after - 0.02
+        sent = len(transport.motions)
+        bridge.step(start + after)
+        assert bridge.operator == "gap" and not bridge.giving_back and not bridge.can_command
+        assert transport.motions[sent:] == [(0.0, 0.0, 0.0)]
+    bridge.step(start + 30.1)
+    assert bridge.operator == "link" and bridge.giving_back and given_back(transport)
+
+
+def test_a_joystick_that_cannot_be_sent_is_a_gap_and_hands_back_only_if_it_lasts():
+    bridge, transport = make()
+    take(bridge)
+    send = transport.send_motion
+
+    def fails(*args):
+        raise OSError("network is unreachable")
+
+    transport.send_motion = fails
+    bridge.set_twist(0.2, 0.0, 0.0)
+    step(bridge)
+    assert bridge.operator == "gap" and not bridge.can_command and not bridge.giving_back
+    transport.send_motion = send
+    step(bridge)
+    assert transport.motions[-1] == (0.0, 0.0, 0.0) and bridge._unsent_since is None
+    assert bridge.resume()
+    step(bridge)
+    assert bridge.can_command
+    # Telemetry goes on arriving, and still nothing goes out.
+    transport.send_motion = fails
+    bridge.set_twist(0.2, 0.0, 0.0)
+    step(bridge)
+    bridge._unsent_since -= bridge_module.STATE_LOST_S + 0.1
+    step(bridge)
+    assert bridge.operator == "link" and bridge.giving_back
+
+
 def test_an_old_feedback_does_not_end_the_give_back():
     bridge, transport = make()
     transport.dog._cmd = lambda code, role: None

@@ -566,9 +566,11 @@ violation.
   the transport attempts zero commands for a second. After 0.5 s without
   fresh state, feedback or valid body velocity the bridge disarms. Even
   a brief outage requires a new `RESUME_CONTROL` once the dog is still. If the
-  outage persists for 3 s, or the base receives `HOLD_SAFE` or a joystick
-  send fails, the bridge attempts to return control. Only a new explicit
-  `remote` report confirms the return. The read-only profile never commands.
+  outage persists for 3 s (`state_lost_s` in `conf/modules/base.yaml`, 1 to
+  60), or the base receives `HOLD_SAFE`, the bridge attempts to return
+  control. A joystick that cannot be sent counts as an outage. Until control is
+  returned, only holding `L2+R2+A` on the remote takes the dog back. Only a
+  new explicit `remote` report confirms the return. The read-only profile never commands.
 - **A disconnected computer cannot guarantee a stop.** The dog's
   `dog_task` heartbeat timeout raises a warning. Whether its downstream
   motion controller brakes on stale input still needs hardware validation.
