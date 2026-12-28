@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from solarian_agibot_d1 import protocol
-from solarian_agibot_d1.bridge import LEAN_AXIS, D1Bridge
+from solarian_agibot_d1.bridge import LEVEL_CHANGE_S, D1Bridge
 from solarian_agibot_d1.emulator import DogModel
 from solarian_agibot_d1.protocol import OperatorCommand
 from solarian_agibot_d1.transport import FakeTransport
@@ -59,7 +59,7 @@ def test_in_stay_the_keys_lean_the_body_and_the_feet_stay(driving):
     assert transport.dog.feedback()["control_mode"] == "stay" and bridge.walk_since is not None
     step(bridge, .8, (.25, 0., .4))
     yaw, pitch = transport.leans[-1]
-    assert yaw == pitch == pytest.approx(LEAN_AXIS)
+    assert yaw == pitch == pytest.approx(1.), "as far as the remote's stick"
     assert transport.dog.lean[1] > 0, "forward puts the nose down"
     assert transport.dog.pose[:2] == [0., 0.] and not transport.dog.violations
     step(bridge, .8, (0., 0., 0.))
@@ -187,3 +187,50 @@ def test_crawl_lowers_the_dog_in_place_it_walks_there_and_rises(driving):
     assert bridge.operator_command(OperatorCommand.GREET, time.monotonic() + .2) == "requires rl"
     order(bridge, "RISE")
     assert transport.dog.posture == "stand_up"
+
+
+@pytest.mark.parametrize("posture", ["stand_up", "crawl", "balance", "lock", "biped"])
+def test_the_level_changes_in_any_posture(driving, posture):
+    bridge, transport = driving
+    transport.dog.posture = posture
+    step(bridge, .05)
+    for name, level in (("MODERATE", "mid"), ("FAST", "high"), ("SLOW", "low")):
+        order(bridge, name)
+        assert transport.dog.level == level and bridge.can_command
+
+
+@pytest.mark.parametrize("hands_back", [False, True])
+def test_the_level_changes_while_it_walks_and_it_walks_on(driving, hands_back):
+    """The dog takes a moment to report the new level, and another to slow down to it."""
+    bridge, transport = driving
+    bridge.overspeed_hands_back = hands_back
+    latest, late = transport.latest, {}
+
+    def reported(kind):
+        report = latest(kind)
+        if kind == "speed_set" and time.monotonic() < late.get("until", 0.):
+            return {"type": "speed_set", "level": late["level"]}, report[1]
+        if kind == "odom_info" and time.monotonic() < late.get("until", 0.) and late["level"] == "high":
+            return {**report[0], "v_body": [2.9, 0., 0.]}, report[1]
+        return report
+    transport.latest = reported
+    walking = bridge.walk_since
+    step(bridge, .3, (3., 0., 0.))
+    for name, before, speed in (("FAST", "low", 3.), ("SLOW", "high", 1.)):
+        late.update(level=before, until=time.monotonic() + .6)
+        assert bridge.operator_command(OperatorCommand[name], time.monotonic() + .2) is None
+        step(bridge, .5, (3., 0., 0.))
+        assert bridge.can_command and bridge.walk_since == walking and transport.motions[-1][0] > 0, name
+        step(bridge, .4, (3., 0., 0.))
+        assert transport.dog.velocity[0] == pytest.approx(speed, abs=.05)
+    assert not transport.dog.violations
+
+
+def test_the_wider_limit_of_a_level_change_ends(driving):
+    bridge, transport = driving
+    order(bridge, "FAST")
+    order(bridge, "SLOW")
+    now = time.monotonic()
+    assert bridge._speed_limit(now)[0] > 3. and bridge._full_scale(now)[0] == 1.
+    bridge._level_change = (*bridge._level_change[:2], now - LEVEL_CHANGE_S)
+    assert bridge._speed_limit(now)[0] < 2.

@@ -631,8 +631,9 @@ one request. Never retry a missing reply automatically.
 
 The [L1 command definitions](https://github.com/zsibot/genisom_L1_sdk/blob/main/include/zsibot_sdk/zsibot_define.h)
 distinguish the balance and move modes, three speed levels, GREET, two-leg
-stand, jumps, backflip and forward crawl. The bridge checks live SDK control
-and stillness even for level commands. Tricks need confirmed LAB readiness.
+stand, jumps, backflip and forward crawl. The robot takes a speed
+level in any posture and while it walks, so the bridge asks only for live SDK
+control. The other commands also need it still. Tricks need confirmed LAB readiness.
 `TURBO_ON` and `TURBO_OFF` switch LAB with the codes of the vendor's own
 example, from which they were taken: `CRAWL` lowers the standing dog in place,
 `RISE` stands it up from there, and a second `BIPED` brings it down from two
@@ -650,9 +651,9 @@ or trick request consumes the baseline. No trick is confirmed by this signal.
 
 With `operator_drive` set on the base module, the dog can also be driven
 between these commands, crouched included. In Stay a twist leans the body instead of walking:
-`vx` tilts it, nose down when positive, and `wz` turns it. The sign of the
-tilt still needs checking on hardware. The speed limit follows the reported
-level.
+`vx` tilts it, nose down when positive, and `wz` turns it. 0.25 m/s and
+0.4 rad/s go as far as the remote's stick: about 24° to each side, 14° up and
+17° down. The speed limit follows the reported level.
 
 Forward crawl requires Moderate and may move
 immediately. GREET does not establish a separate paw action.

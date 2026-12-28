@@ -320,9 +320,10 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
             why = "disabled"
         elif type(deadline) is not float or not 0 < deadline - now <= .30:
             why = "expired"
-        elif self._braking() or self.locked or self._sim_disarmed or self._operator_pending or self._pending:
+        elif self._braking() or self._sim_disarmed or self._operator_pending or (
+                command not in LEVELS and (self.locked or self._pending)):
             why = "inhibited"
-        elif np.any(self.target_twist) or np.any(self.twist):
+        elif command not in LEVELS and (np.any(self.target_twist) or np.any(self.twist)):
             why = "moving"
         elif (bridge := self.bridge()) is not None:
             seen = bridge.transport.latest("feedback")
@@ -331,13 +332,14 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
             if why is None:
                 self._operator_pending = command, token, time.monotonic()
                 return True
+        elif command in LEVELS:
+            self._operator_sim_level = LEVELS[command]
         elif not self._sim_standing() or (self._operator_sim_mode == "stay") != (command is OperatorCommand.MOVE):
             why = "wrong posture"
         elif command is OperatorCommand.CRAWL_FORWARD and self._operator_sim_level != "mid":
             why = "requires Moderate"
         else:
             self._operator_sim_mode = MODES.get(command, self._operator_sim_mode)
-            self._operator_sim_level = LEVELS.get(command, self._operator_sim_level)
         self.emit(D1Event.BASE_RESULT, command=name, request_id=token, ok=why is None, why=why or "simulated")
         return True
 

@@ -151,8 +151,7 @@ def remote(forward: float, lateral: float, yaw: float) -> dict[str, Any]:
 def lean(yaw: float, pitch: float) -> dict[str, Any]:
     """The joystick that turns the body over still feet in ``stay``. Positive: to its left, and nose down.
 
-    The nose-down direction of the motor's own pitch rate was recorded on the
-    robot. ASSUMPTION: that the joystick inverts this axis as it does the others.
+    The joystick inverts this axis as it does the others, as seen on the robot.
     """
     message = remote(0.0, 0.0, yaw)
     pitch = float(pitch)

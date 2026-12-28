@@ -103,12 +103,14 @@ DEAD_ZONE = np.array([0.02, 0.02, 0.03])
 LEVEL_TWIST = {"low": (1.0, 0.5, 1.0), "mid": (2.0, 0.8, 2.0), "high": (3.0, 1.0, 3.0)}
 #: s a level the robot reported holds. It reports it about once a second.
 LEVEL_MAX_AGE_S = 3.5
+#: s after asking for another level in which the robot may still be walking at the old one.
+LEVEL_CHANGE_S = 3.0
 #: How much faster than its level the robot may be measured before the bridge stops: under the remote it
 #: reached 1.27 m/s at ``low``. Then it is at another level than it reported, or walks on its own.
 OVER_LEVEL, OVERSPEED = 1.3, np.array([0.25, 0.2, 0.4])
-#: The axis that leaning in ``stay`` goes up to, about half the body's reach, and the m/s forward and
-#: rad/s that ask for it.
-LEAN_AXIS, FULL_LEAN = 0.5, np.array([0.25, 0.4])
+#: The m/s forward and rad/s that lean the body in ``stay`` as far as the remote's stick does: about
+#: 24 degrees to each side, 14 up and 17 down.
+FULL_LEAN = np.array([0.25, 0.4])
 #: Firmware versions the bridge commands. A robot that reports none of
 #: these in its ``version`` messages is observed only.
 #: ASSUMPTION: that the motion controller's version is in those messages.
@@ -210,6 +212,8 @@ class D1Bridge(PeriodicBridge):
         #: The (function, control_mode) of the last feedback logged, to log each change once.
         self._feedback_seen: tuple[str, str] | None = None
         self.clock = time.monotonic
+        #: The last level change sent: the level asked for, the one before and when.
+        self._level_change: tuple[str, str | None, float] | None = None
 
     # ---- lifecycle -----------------------------------------------------------
     def open(self) -> None:
@@ -331,13 +335,23 @@ class D1Bridge(PeriodicBridge):
                     self._turbo.reset()
                 self.twist.set(forward, lateral, angular, at=self.clock())
 
-    def _full_scale(self, now: float) -> np.ndarray:
-        """What a full axis means now. Without a recent level, the fastest: slower than asked, never faster."""
+    def _level(self, now: float) -> str | None:
         report = _fresh(self.transport.latest("speed_set"), now, LEVEL_MAX_AGE_S)
-        return np.array(LEVEL_TWIST.get(report.get("level") if report else None, LEVEL_TWIST["high"]))
+        return report.get("level") if report else None
+
+    def _changing(self, now: float) -> tuple[str | None, ...]:
+        """The levels of a change just sent, the one asked for and the one before."""
+        change = self._level_change
+        return change[:2] if change is not None and now - change[2] < LEVEL_CHANGE_S else ()
+
+    def _full_scale(self, now: float) -> np.ndarray:
+        """What a full axis means now. Without a recent level, or until the robot reports the one just asked
+        for, the fastest it may be at: slower than asked, never faster."""
+        level = self._level(now)
+        return _fastest(level, *(name for name in self._changing(now)[:1] if name != level))
 
     def _speed_limit(self, now: float) -> np.ndarray:
-        return OVER_LEVEL * self._full_scale(now) + OVERSPEED
+        return OVER_LEVEL * _fastest(self._level(now), *self._changing(now)) + OVERSPEED
 
     def turbo_status(self) -> str:
         """Diagnostic only. Discrete commands recheck live feedback under both locks."""
@@ -455,7 +469,11 @@ class D1Bridge(PeriodicBridge):
         return True
 
     def operator_command(self, command: protocol.OperatorCommand, deadline: float) -> str | None:
-        """One send, no retry. Speed codes in particular lack a firmware authority check."""
+        """One send, no retry. Speed codes in particular lack a firmware authority check.
+
+        The robot takes a speed level in any posture and while it walks. The rest need it still and in its mode.
+        """
+        leveling = command in protocol.LEVELS
         with self._cmd_lock:
             with self._lock:
                 now = self.clock()
@@ -467,45 +485,46 @@ class D1Bridge(PeriodicBridge):
                         or not self.can_command or not self.sdk_has_control or not self.link_ok
                         or not 0 <= now - self._last_good_at < STATE_MAX_AGE_S):
                     return "no control"
-                if not self.stationary or self._posture_pending is not None:
+                if not leveling and (not self.stationary or self._posture_pending is not None):
                     return "moving"
                 report = self.transport.latest("feedback")
                 if not report or not 0 <= self.clock() - report[1] < STATE_MAX_AGE_S or not protocol.sdk_has_control(report[0]):
                     return "feedback"
                 expected = {protocol.OperatorCommand.MOVE: "stay", protocol.OperatorCommand.RISE: "stand_down"}.get(
                     command, "rl")
-                if protocol.text(report[0].get("control_mode")) != expected:
+                if not leveling and protocol.text(report[0].get("control_mode")) != expected:
                     return "requires " + expected
                 checked_at = self.clock()
                 if not 0 <= checked_at - self._last_good_at < MAX_GAP_S:
                     self._turbo.reset()
                     return "feedback"
                 turbo = self._turbo.check(report, checked_at)
-                if (command is protocol.OperatorCommand.BIPED and on_two_legs(report[0])
+                if (leveling or command is protocol.OperatorCommand.BIPED and on_two_legs(report[0])
                         or command is protocol.OperatorCommand.RISE):
-                    pass  # Coming down or up again. The monitor does not follow the dog crouched.
+                    pass  # A level, or coming down or up again. The monitor does not follow the dog crouched.
                 elif turbo == "off":
-                    if command is not protocol.OperatorCommand.TURBO_ON and command not in protocol.LEVELS and (
-                            command not in protocol.MODES):
+                    if command is not protocol.OperatorCommand.TURBO_ON and command not in protocol.MODES:
                         return "LAB not ready"
                 elif turbo == "sdk_idle" and not self._turbo.idle_verified:
                     # Do not generalize the handoff observation to locomotion or stunts.
-                    if command not in protocol.LEVELS and command not in (
+                    if command not in (
                             protocol.OperatorCommand.STAY, protocol.OperatorCommand.GREET, protocol.OperatorCommand.CRAWL,
                             protocol.OperatorCommand.TURBO_OFF):
                         return "requires LAB rest"
                 elif turbo not in ("sdk_rest", "sdk_idle"):
                     return "busy or unknown"
-                if command in protocol.LEVELS or command is protocol.OperatorCommand.CRAWL_FORWARD:
+                if command is protocol.OperatorCommand.CRAWL_FORWARD:
                     speed = self.transport.latest("speed_set")
                     if (not speed or not 0 <= self.clock() - speed[1] < 2.
                             or speed[0].get("level") not in ("low", "mid", "high")):
                         return "speed unknown"
-                    if command is protocol.OperatorCommand.CRAWL_FORWARD and speed[0]["level"] != "mid":
+                    if speed[0]["level"] != "mid":
                         return "requires Moderate"
-                self.twist.cancel()
-                self.walk_since = None
-                if command not in protocol.LEVELS:
+                if leveling:
+                    self._level_change = protocol.LEVELS[command], self._level(now), now
+                else:
+                    self.twist.cancel()
+                    self.walk_since = None
                     self._turbo.reset()
             if not 0 < deadline - self.clock() <= .30:
                 return "expired"
@@ -771,7 +790,7 @@ class D1Bridge(PeriodicBridge):
             return
         leaning = publish and drive_mode == "stay"
         if leaning:
-            pitch, yaw = (float(v) for v in np.clip(twist[[0, 2]] / FULL_LEAN, -1, 1) * LEAN_AXIS)
+            pitch, yaw = (float(v) for v in np.clip(twist[[0, 2]] / FULL_LEAN, -1, 1))
             normalized = [pitch, 0.0, yaw]
         # Serialize with HOLD_SAFE and close, including a twist computed before either.
         try:
@@ -794,6 +813,10 @@ class D1Bridge(PeriodicBridge):
 
 def _fresh(report: tuple[dict[str, Any], float] | None, now: float, max_age: float) -> dict[str, Any] | None:
     return report[0] if report is not None and now - report[1] <= max_age else None
+
+
+def _fastest(*levels: str | None) -> np.ndarray:
+    return np.max([LEVEL_TWIST.get(level, LEVEL_TWIST["high"]) for level in levels], axis=0)
 
 
 def _body_twist(odom: dict[str, Any] | None) -> np.ndarray | None:

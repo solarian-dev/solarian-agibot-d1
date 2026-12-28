@@ -107,7 +107,7 @@ def test_bridge_to_base_handoff_and_no_false_greet_ack(monkeypatch):
     state.update(motion_mode="running")
     cycle(6)
     transport._received({"type": "speed_set", "level": "low"}, clock[0])
-    send(base, Op.MODERATE)
+    send(base, Op.STAY)
     assert not sent
     cycle(25)
     assert bridge.turbo_status() == "sdk_idle"
@@ -155,7 +155,7 @@ def test_forbid_only_allows_level_and_mode_with_verified_pair():
     assert bridge.operator_command(Op.GREET, time.monotonic()+.2) == "LAB not ready"
     assert bridge.operator_command(Op.MODERATE, time.monotonic()+.2) is None
     del state["motion_type"]
-    assert bridge.operator_command(Op.FAST, time.monotonic()+.2) == "busy or unknown"
+    assert bridge.operator_command(Op.STAY, time.monotonic()+.2) == "busy or unknown"
     assert sent == [Op.MODERATE]
 
 
