@@ -110,7 +110,7 @@ class Cmd(IntEnum):
 
 #: The vendor's emergency stop, which leaves the legs limp. Not one of :class:`Cmd` nor an :class:`OperatorCommand`:
 #: only ``send_damping`` sends it, to lie the dog down from its crouch (:attr:`D1Bridge.crouch_first`). Never a stop.
-#: ASSUMPTION, not yet seen on the robot: that from the SDK it does what the remote's damping does there.
+#: Seen once on the robot: ``emergency`` for 10 s, then ``init``, as with the remote's damping.
 DAMPING = 0x5A
 ALLOWED_CMDS = frozenset(int(code) for code in Cmd)
 OUTBOUND_TYPES = frozenset({"heartbeat", "cmd", "remote"})

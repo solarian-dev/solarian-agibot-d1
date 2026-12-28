@@ -659,8 +659,8 @@ With `crouch_first` set on the base module, lie down takes two steps. Standing,
 it only crouches the dog, which is what `0x6A` does on the robot. Asked again,
 crouched, still and with the body at 0.25 m or lower, the bridge sends `0x5A`,
 the vendor's emergency stop, which leaves the legs limp: the body drops about
-13 cm. It is never sent standing, nor as a stop, and it has not been tried on a
-real dog. A lock asked crouched stands the dog up first. Without `crouch_first`
+13 cm. It is never sent standing, nor as a stop. Tried once on a real D1 Ultra:
+it lay down limp and stood up again with `0x7A`. A lock asked crouched stands the dog up first. Without `crouch_first`
 the code never goes out.
 
 Forward crawl requires Moderate and may move
