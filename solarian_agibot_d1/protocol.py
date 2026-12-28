@@ -108,6 +108,10 @@ class Cmd(IntEnum):
     SDK_CONTROL = 0xB3
 
 
+#: The vendor's emergency stop, which leaves the legs limp. Not one of :class:`Cmd` nor an :class:`OperatorCommand`:
+#: only ``send_damping`` sends it, to lie the dog down from its crouch (:attr:`D1Bridge.crouch_first`). Never a stop.
+#: ASSUMPTION, not yet seen on the robot: that from the SDK it does what the remote's damping does there.
+DAMPING = 0x5A
 ALLOWED_CMDS = frozenset(int(code) for code in Cmd)
 OUTBOUND_TYPES = frozenset({"heartbeat", "cmd", "remote"})
 _KEYS = {
@@ -161,10 +165,12 @@ def lean(yaw: float, pitch: float) -> dict[str, Any]:
     return message
 
 
-def check_outbound(message: Any, *, operator: OperatorCommand | None = None, lean: bool = False) -> None:
+def check_outbound(message: Any, *, operator: OperatorCommand | None = None, lean: bool = False,
+                   damping: bool = False) -> None:
     """Require a normal packet or an exact match to the supplied operator command.
 
     ``lean``: the caller has just seen the dog in ``stay``, so the joystick may pitch it, and not walk it.
+    ``damping``: it has just seen it crouched and still, so this one packet may be :data:`DAMPING`, and nothing else.
     """
     if not isinstance(message, dict):
         raise ProtocolError(f"D1: a message is a JSON object, got {type(message).__name__}")
@@ -175,6 +181,10 @@ def check_outbound(message: Any, *, operator: OperatorCommand | None = None, lea
         raise ProtocolError(f"D1: a {kind} message has exactly {sorted(_KEYS[kind])}, got {sorted(message)}")
     if message["role"] != ROLE:
         raise ProtocolError(f"D1: the client's role is {ROLE!r}, got {message['role']!r}")
+    if damping:
+        if kind != "cmd" or type(message["cmd"]) is not int or message["cmd"] != DAMPING:
+            raise ProtocolError("D1: only the damping code goes out as damping")
+        return
     if operator is not None:
         if (not isinstance(operator, OperatorCommand) or kind != "cmd"
                 or type(message["cmd"]) is not int or message["cmd"] != operator.value):
@@ -201,9 +211,10 @@ def check_outbound(message: Any, *, operator: OperatorCommand | None = None, lea
             raise ProtocolError(f"D1: the client sends {BUTTON_COUNT} buttons, all zero")
 
 
-def encode(message: dict[str, Any], *, operator: OperatorCommand | None = None, lean: bool = False) -> bytes:
+def encode(message: dict[str, Any], *, operator: OperatorCommand | None = None, lean: bool = False,
+           damping: bool = False) -> bytes:
     """The datagram for ``message``, after :func:`check_outbound`."""
-    check_outbound(message, operator=operator, lean=lean)
+    check_outbound(message, operator=operator, lean=lean, damping=damping)
     return json.dumps(message, separators=(",", ":"), allow_nan=False).encode()
 
 

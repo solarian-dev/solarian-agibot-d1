@@ -58,6 +58,8 @@ BASE_IDS = range(0, 3)
 HEIGHT_ID = 3
 #: m, ``odom_info.position`` z of the real dog standing and lying (seen under the remote).
 STANDING_HEIGHT_M, LYING_HEIGHT_M = 0.325, 0.09
+#: Highest body (m) that may go limp: crouched it was measured at 0.18 to 0.22.
+CROUCHED_HEIGHT_M = 0.25
 #: ``feedback.control_mode`` values in which a twist reaches the robot: the
 #: dog stands on its gait (seen under the remote). Lying (``init``),
 #: rising or crawling, it streams zeros.
@@ -151,6 +153,13 @@ class D1Bridge(PeriodicBridge):
     #: Drive inside the operator's modes too: in ``stay`` a twist leans the body, forward puts
     #: its nose down.
     operator_drive: bool = False
+    #: Lie down in two steps: the first :attr:`Cmd.SIT_DOWN` only crouches the standing dog, as its firmware does,
+    #: and one more, crouched and still, sends :data:`protocol.DAMPING`. False: that code never goes out.
+    crouch_first: bool = False
+    #: Whether the last posture sent was the damping.
+    damped: bool = False
+    #: ``feedback.control_mode`` in the last cycle.
+    mode: str | None = None
 
     def __init__(self, transport: D1Transport):
         super().__init__()
@@ -534,6 +543,13 @@ class D1Bridge(PeriodicBridge):
                 return "send failed"
         return None
 
+    @property
+    def crouched(self) -> bool:
+        """Whether it lies down in two steps and the last cycle saw it at the first one."""
+        height = self.body_height
+        return bool(self.crouch_first and self.mode == "stand_down" and height is not None
+                    and 0 < height <= CROUCHED_HEIGHT_M)
+
     def posture(self, code: int) -> str | None:
         """Stand up (``0x7A``), lie down (``0x6A``) or lock (``0x9B``); only with control and the dog still.
 
@@ -543,6 +559,7 @@ class D1Bridge(PeriodicBridge):
         resume the robot has not confirmed yet), who has the dog (``remote``,
         ``gap``, ``link``, ``unknown``, ``battery``, ``overspeed``, ``hand_over``), ``no control`` (a late state, a
         firmware not allowed), ``moving``, ``not standing`` or ``not sent``.
+        Lie down sent to the dog already :attr:`crouched` leaves it limp.
         """
         if code not in (Cmd.STAND_UP, Cmd.SIT_DOWN, Cmd.LOCK):
             raise ValueError(f"D1: {code!r} is not a posture")
@@ -571,9 +588,13 @@ class D1Bridge(PeriodicBridge):
                 self.twist.cancel()
                 self.walk_since = None
                 self._turbo.reset()
+                damping = self.damped = code == Cmd.SIT_DOWN and self.crouched
                 self._posture_pending = code == Cmd.STAND_UP, self.clock()
             try:
-                self.transport.send_cmd(code)
+                if damping:
+                    self.transport.send_damping()
+                else:
+                    self.transport.send_cmd(code)
             except OSError as error:
                 logger.warning("D1: could not send the posture (%s)", error)
                 return "not sent"
@@ -636,6 +657,7 @@ class D1Bridge(PeriodicBridge):
             self.stationary = body is not None and bool(np.all(np.abs(body) < STILL))
             mode = protocol.text(feedback.get("control_mode")) if feedback is not None else None
             self.standing = mode in WALKING_MODES
+            self.mode = mode
             drive_mode = mode if self.standing or (self.operator_drive and mode in ("stay", "stand_down")) else None
             watch = self.watch
             if self.taking_since is not None:

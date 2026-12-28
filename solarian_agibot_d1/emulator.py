@@ -67,6 +67,8 @@ TRICK_TYPES = {OperatorCommand.JUMP: "jump", OperatorCommand.FORWARD_JUMP: "forw
                OperatorCommand.BACKFLIP: "back_flip", OperatorCommand.GREET: "greet",
                OperatorCommand.BIPED: "two_leg_stand"}
 TRICK_S = 2.0
+#: s the dog says ``emergency`` once limp, before ``init``, as recorded under the remote.
+DAMPED_S = 10.0
 #: rad the body leans at a full axis, as recorded: yaw and pitch.
 FULL_LEAN = {"yaw": 0.42, "pitch": 0.26}
 #: The only address the emulator binds.
@@ -118,6 +120,7 @@ class DogModel:
         self.heartbeats = 0
         #: Action codes the dog does as if it never got: a datagram lost on the Wi-Fi.
         self.ignored_cmds: set[int] = set()
+        self._damped_at = 0.0
 
     # ---- what the client sends ---------------------------------------------
     def handle(self, message: dict[str, Any]) -> None:
@@ -129,7 +132,8 @@ class DogModel:
             joystick = message.get("joystick") or [0.0] * 4
             lean = self.operator and self.posture == "balance" and not (
                 joystick[protocol.FORWARD] or joystick[protocol.LATERAL])
-            protocol.check_outbound(message, operator=order, lean=lean)
+            damping = self.operator and self.posture == "crawl" and message.get("cmd") == protocol.DAMPING
+            protocol.check_outbound(message, operator=order, lean=lean, damping=damping)
         except protocol.ProtocolError as error:
             self.violations.append(str(error))
             return
@@ -171,6 +175,8 @@ class DogModel:
             self.right = RIGHT_SDK
         elif not self._may_drive(role):
             return False
+        elif code == protocol.DAMPING:
+            self.posture, self.velocity, self._damped_at = "emergency", [0.0, 0.0, 0.0], self.now
         elif (self.operator and code not in (Cmd.SIT_DOWN, Cmd.STAND_UP)
               and code in {c.value for c in OperatorCommand}):
             return self._order(OperatorCommand(code))
@@ -246,6 +252,8 @@ class DogModel:
             self.velocity, self.lean = [0.0, 0.0, 0.0], [0.0, 0.0]
         if self._trick and self.posture != "biped" and self.now - self._trick[1] > TRICK_S:
             self._trick = None
+        if self.posture == "emergency" and self.now - self._damped_at > DAMPED_S:
+            self.posture = "stand_down"
         forward, lateral, yaw_rate = self.velocity
         x, y, yaw = self.pose
         c, s = math.cos(yaw), math.sin(yaw)
@@ -290,7 +298,7 @@ class DogModel:
     @property
     def body_height(self) -> float:
         """m, as the real dog reports it standing and lying."""
-        return {"stand_down": 0.09, "crawl": 0.20}.get(self.posture, 0.325)
+        return {"stand_down": 0.09, "emergency": 0.09, "crawl": 0.20}.get(self.posture, 0.325)
 
     def odom_info(self) -> dict[str, Any]:
         forward, lateral, yaw_rate = self.velocity

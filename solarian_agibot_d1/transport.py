@@ -185,11 +185,11 @@ class UdpTransport(D1Transport):
         return self._sock.getsockname()
 
     # ---- sending ---------------------------------------------------------------
-    def _send(self, message: dict[str, Any], *, operator=None, lean=False) -> None:
+    def _send(self, message: dict[str, Any], *, operator=None, lean=False, damping=False) -> None:
         """The only way out to the robot: the allow-list, then one address."""
         if self.read_only and message.get("type") != "heartbeat":
             raise ReadOnlyError(f"D1: the read-only transport sends heartbeats only, not {message.get('type')!r}")
-        datagram = protocol.encode(message, operator=operator, lean=lean)
+        datagram = protocol.encode(message, operator=operator, lean=lean, damping=damping)
         sock = self._sock
         if sock is None:
             raise ConnectionError("D1: the UDP transport is not open")
@@ -200,6 +200,11 @@ class UdpTransport(D1Transport):
             raise protocol.ProtocolError("expected a named operator command")
         with self._send_lock:
             self._send({"type": "cmd", "role": protocol.ROLE, "cmd": command.value}, operator=command)
+
+    def send_damping(self) -> None:
+        """Leave the legs limp. The bridge has just seen the dog crouched and still."""
+        with self._send_lock:
+            self._send({"type": "cmd", "role": protocol.ROLE, "cmd": protocol.DAMPING}, damping=True)
 
     def send_cmd(self, code: int) -> None:
         if self.read_only:
@@ -355,6 +360,13 @@ class FakeTransport(D1Transport):
         self._advance()
         with self._lock:
             self.dog.handle({"type": "cmd", "role": protocol.ROLE, "cmd": command.value})
+
+    def send_damping(self) -> None:
+        if self.read_only:
+            raise ReadOnlyError("D1: the read-only transport sends no action code")
+        self._advance()
+        with self._lock:
+            self.dog.handle({"type": "cmd", "role": protocol.ROLE, "cmd": protocol.DAMPING})
 
 
 def _is_loopback(host: str) -> bool:

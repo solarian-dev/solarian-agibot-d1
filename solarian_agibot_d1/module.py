@@ -31,6 +31,9 @@ from solarian_agibot_d1.protocol import Cmd, LEVELS, MODES, TURBO, OperatorComma
 
 logger = logging.getLogger("module")
 
+#: s for the crouched dog to be up before the lock it was asked is dropped; from lying it takes 4.
+RISE_S = 7.0
+
 #: The height axis: 0 lying, 100 standing.
 LYING, STANDING = 0.0, 100.0
 #: s a posture change takes in sim; the real dog took about 4 s to stand.
@@ -107,6 +110,10 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         #: Drive in the operator's modes too (:attr:`D1Bridge.operator_drive`), and whether a person
         #: checked on this robot how Turbo reads (:attr:`TurboMonitor.idle_verified`).
         self.operator_drive = self.turbo_verified = False
+        #: Lie down in two steps, and lock from the crouch by standing up first (:attr:`D1Bridge.crouch_first`).
+        self.crouch_first = False
+        #: The lock to send once the dog is up: its request id, and until when.
+        self._then_lock: tuple[str | None, float] | None = None
         self._operator_pending = None
         self._coming_down = False
         self._operator_sim_mode = "rl"
@@ -126,6 +133,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
             bridge.overspeed_hands_back = self.cfg.overspeed_hands_back
             bridge.state_lost_s = self.cfg.state_lost_s
             bridge.operator_drive = self.operator_drive
+            bridge.crouch_first = self.crouch_first
             bridge._turbo.idle_verified = self.turbo_verified
 
     def _stop_ramp(self) -> None:
@@ -183,9 +191,11 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
                 self._sim_pose = pose
             stamp, height = now, pose[3]
             mode = "stay" if self.locked else ("init" if height <= 5 else "rl")
-        matches = command == "stop"
+        matches, why = command == "stop", "measured"
         if height is not None:
-            matches |= command == "lie_down" and mode == "init" and height <= 5
+            matches |= command == "lie_down" and mode in ("init", "emergency") and height <= 5
+            if command == "lie_down" and bridge is not None and bridge.crouched and not bridge.damped:
+                matches, why = True, "crouched"
             matches |= command == "stand_up" and mode == "rl" and height >= 95
             # "stay" is the emulator's lock and the RC tour's suspected
             # equivalent. Report only the observed still stance to the user.
@@ -197,7 +207,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
             # feedback stream cannot turn one frozen odometry sample into two.
             self._still_since = max(now, stamp)
         elif stamp - self._still_since >= 0.16:
-            self._result(True, "measured")
+            self._result(True, why)
 
     def _braking(self) -> bool:
         return self._brake_token is not None or time.monotonic() < self._brake_until
@@ -209,6 +219,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
                 self._brake_token = None
             return True
         self._stop_ramp()
+        self._drop_lock("braking")
         self._brake_until = time.monotonic() + 1.0
         token = action.params.get("request_id")
         # A stop originating at the controller already preempted its skill.
@@ -228,6 +239,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
     @action_handler(ActionType.HOLD_SAFE)
     def _handle_hold_safe(self, action: ModuleAction, t_now: float) -> bool:
         self._stop_ramp()
+        self._drop_lock("link")
         self._result(False, "link")
         if (bridge := self.bridge()) is not None:
             bridge.link_lost("controller link lost")
@@ -247,6 +259,7 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
     @action_handler(AgibotAction.HAND_OVER)
     def _handle_hand_over(self, action: ModuleAction, t_now: float) -> bool:
         self._stop_ramp()
+        self._drop_lock("hand_over")
         self._result(False, "hand_over")
         if (bridge := self.bridge()) is not None:
             bridge.hand_over()
@@ -281,6 +294,8 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         if self.locked:
             self._refuse_walk("the dog is locked; it does not walk until it is sent a stand up")
         super().control_step()
+        if self._then_lock:
+            self._lock_when_up(bridge)
         self._check_result(bridge)
         if self._operator_pending:
             self._check_operator(bridge)
@@ -382,12 +397,36 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
         self._operator_pending = None
         self.emit(D1Event.BASE_RESULT, command=command.name, request_id=token, ok=ok, why=why)
 
+    def _drop_lock(self, why: str) -> None:
+        """Forget the lock that waits for the dog to be up."""
+        if self._then_lock:
+            self._then_lock = None
+            self.locked = False
+            self._result(False, why)
+            self.emit(D1Event.POSTURE_REFUSED, posture="lock", why=why)
+
+    def _lock_when_up(self, bridge) -> None:
+        token, until = self._then_lock
+        if not bridge.can_command:
+            self._drop_lock("no control")
+        elif time.monotonic() > until:
+            self._drop_lock("not standing")
+        elif bridge.standing and bridge.stationary and height_percent(bridge.body_height) >= 95:
+            why = bridge.posture(Cmd.LOCK)
+            if why is None:
+                self._then_lock = None
+                self._track("lock", token)
+            elif why != "moving":
+                self._drop_lock(why)
+
     def _posture(self, code: Cmd, request_id: str | None = None) -> bool:
         self._stop_ramp()
+        rising, self._then_lock = False, None
         if self._braking():
             why = "braking"
         elif (bridge := self.bridge()) is not None:
-            why = bridge.posture(code)
+            rising = code == Cmd.LOCK and bridge.crouched
+            why = bridge.posture(Cmd.STAND_UP if rising else code)
         elif self._sim_disarmed:
             why = "link"
         elif code == Cmd.LOCK and not self._sim_standing():
@@ -403,6 +442,10 @@ class D1BaseModule(OperatorEvents, AgibotBaseModule):
                 self.emit(D1Event.BASE_RESULT, command=POSTURE_NAMES[code], request_id=request_id, ok=False, why=why)
         else:
             self.locked = code == Cmd.LOCK
+            if rising:
+                self._then_lock = request_id, time.monotonic() + RISE_S
+                self._result(False, "superseded")
+                return True
             self._track(POSTURE_NAMES[code], request_id)
         # True whatever happened: False would stop the module.
         return True
